@@ -2,7 +2,7 @@ MAKEFLAGS += --silent
 
 # Each directory is a Go module of its own: every target runs in each of them,
 # without the go.work file, as the people who use a module get it.
-MODULES := ping dns telnet iface examples
+MODULES := ping dns telnet udp web iface examples
 export GOWORK := off
 
 .PHONY: build vet test test-race lint vulncheck check tidy

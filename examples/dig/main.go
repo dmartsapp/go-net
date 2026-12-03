@@ -22,7 +22,8 @@ import (
 )
 
 func main() {
-	reverse := flag.Bool("x", false, "reverse lookup of an address, through the system's resolver")
+	reverse := flag.Bool("x", false, "reverse lookup of an address (through the system's resolver, or the @server given)")
+	count := flag.Int("c", 1, "with -x: lookups to make")
 	zone := flag.Bool("zone", false, "find the zone the name belongs to and its name servers")
 	tcp := flag.Bool("tcp", false, "ask over TCP only")
 	norec := flag.Bool("norec", false, "clear the recursion-desired bit")
@@ -48,19 +49,6 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 4**timeout)
 	defer cancel()
 
-	if *reverse {
-		addr, err := netip.ParseAddr(flag.Arg(0))
-		if err != nil {
-			fail(err)
-		}
-		names, err := (&dns.Resolver{Source: pick}).Reverse(ctx, addr)
-		fmt.Printf("%s (%s): %s\n", addr, dns.ReverseName(addr), strings.Join(names, " "))
-		if err != nil {
-			fail(err)
-		}
-		return
-	}
-
 	name, qtype := flag.Arg(0), dnsmessage.TypeA
 	c := &dns.Client{Timeout: *timeout, TCP: *tcp, NoRecurse: *norec, Source: pick}
 	for _, arg := range flag.Args()[1:] {
@@ -83,6 +71,24 @@ func main() {
 			fail(err)
 		}
 		qtype = t
+	}
+
+	if *reverse {
+		addr, err := netip.ParseAddr(name)
+		if err != nil {
+			fail(err)
+		}
+		r := &dns.Reverser{Count: *count, Timeout: *timeout, Resolver: &dns.Resolver{Source: pick},
+			OnResult: func(res dns.ReverseResult) { fmt.Println(res) }}
+		if c.Servers != nil {
+			r.Client = c // dig -x @server: ask that server directly
+		}
+		results, err := r.Run(context.Background(), addr)
+		if err != nil {
+			fail(err)
+		}
+		fmt.Println("---", dns.SummarizeReverse(results))
+		return
 	}
 
 	if *zone {

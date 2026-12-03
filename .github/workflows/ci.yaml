@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [ping, dns, telnet, iface, examples]
+        module: [ping, dns, telnet, udp, web, iface, examples]
     steps:
       - uses: actions/checkout@v5
 
@@ -68,7 +68,7 @@ jobs:
 
       - name: go vet and go test -race, module by module
         run: |
-          for m in ping dns telnet iface examples; do
+          for m in ping dns telnet udp web iface examples; do
             echo "::group::$m"
             (cd "$m" && go vet ./... && go test ./... -race -v) || exit 1
             echo "::endgroup::"
@@ -110,6 +110,6 @@ jobs:
 
       - name: Build every module for ${{ matrix.goos }}/${{ matrix.goarch }}
         run: |
-          for m in ping dns telnet iface examples; do
+          for m in ping dns telnet udp web iface examples; do
             (cd "$m" && go build ./...) || exit 1
           done

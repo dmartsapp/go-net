@@ -10,10 +10,12 @@ Each directory is a **Go module of its own**: import only the one you need. Each
 |---|---|---|---|---|
 | [ping](ping) | `github.com/dmartsapp/go-net/ping` | ICMP echo: each request's reply, timeout or ICMP error (unreachable, out of hops, too big), statistics | `ping` | `golang.org/x/net`, `x/sys` |
 | [telnet](telnet) | `github.com/dmartsapp/go-net/telnet` | TCP port checks: open, closed, filtered or unreachable, how long the connection took, runs of attempts, statistics | `telnet` | the standard library only |
-| [dns](dns) | `github.com/dmartsapp/go-net/dns` | Lookups both ways through the system's resolver (a name's addresses, an address's names); questions to DNS servers directly, as `dig` asks; a name's zone and name servers | `dns`, `rdns`, the lookup before every check | `golang.org/x/net` |
+| [udp](udp) | `github.com/dmartsapp/go-net/udp` | UDP probes: a reply (open), port unreachable (closed) or silence (open\|filtered), what came back, runs, statistics | `udp` | the standard library only |
+| [web](web) | `github.com/dmartsapp/go-net/web` | HTTP and HTTPS checks: status, headers, body, bytes on the wire, where the time went per hop (DNS, connect, TLS, wait, download), redirects, runs, statistics | `web` | the standard library only |
+| [dns](dns) | `github.com/dmartsapp/go-net/dns` | Lookups both ways through the system's resolver (a name's addresses; an address's names, once or in runs); questions to DNS servers directly, as `dig` asks; a name's zone and name servers | `dns`, `rdns`, the lookup before every check | `golang.org/x/net` |
 | [iface](iface) | `github.com/dmartsapp/go-net/iface` | Finding an interface, and picking from its addresses the one to send to each destination from | `--interface` | the standard library only |
 
-More modules come as shint's other commands move here: Wake-on-LAN, NTP, UDP checks, routes and neighbours, sockets.
+More modules come as shint's other commands move here: Wake-on-LAN, NTP, TLS certificates, routes and neighbours, sockets.
 
 ```bash
 go get github.com/dmartsapp/go-net/ping@latest
@@ -59,8 +61,10 @@ fmt.Println(telnet.Summarize(results))
 cd examples
 go run ./ping -c 4 example.com
 go run ./telnet -c 3 example.com 443
+go run ./udp -hex "00 00 01 00 00 01 00 00 00 00 00 00 00 00 01 00 01" 1.1.1.1 53
+go run ./web -c 3 -timing https://example.com/
 go run ./dig example.com MX @1.1.1.1
-go run ./dig -x 1.1.1.1
+go run ./dig -x -c 3 1.1.1.1
 ```
 
 ## Versions

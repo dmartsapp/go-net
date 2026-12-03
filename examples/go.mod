@@ -7,6 +7,8 @@ require (
 	github.com/dmartsapp/go-net/iface v0.0.0
 	github.com/dmartsapp/go-net/ping v0.0.0
 	github.com/dmartsapp/go-net/telnet v0.0.0
+	github.com/dmartsapp/go-net/udp v0.0.0-00010101000000-000000000000
+	github.com/dmartsapp/go-net/web v0.0.0-00010101000000-000000000000
 	golang.org/x/net v0.63.0
 )
 
@@ -19,4 +21,6 @@ replace (
 	github.com/dmartsapp/go-net/iface => ../iface
 	github.com/dmartsapp/go-net/ping => ../ping
 	github.com/dmartsapp/go-net/telnet => ../telnet
+	github.com/dmartsapp/go-net/udp => ../udp
+	github.com/dmartsapp/go-net/web => ../web
 )

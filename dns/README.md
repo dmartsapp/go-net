@@ -21,6 +21,26 @@ names, err := dns.Reverse(ctx, netip.MustParseAddr("1.1.1.1")) // ["one.one.one.
 
 An address without a PTR record is an error (`*net.DNSError` with `IsNotFound`), not an empty success. A `dns.Resolver` with a `Source` sends its queries from the address `Source` picks.
 
+## Reverse lookups, in runs
+
+What `rdns` does: `Count` lookups of each address, one at a time, each reported as it finishes, with the name asked for and how long it took.
+
+```go
+r := &dns.Reverser{
+	Count:    3,
+	Timeout:  2 * time.Second,
+	OnResult: func(res dns.ReverseResult) { fmt.Println(res) },
+}
+results, err := r.Run(ctx, addrs...) // ends early, with what finished, when ctx does
+fmt.Println(dns.SummarizeReverse(results))
+```
+
+```text
+1.1.1.1 (1.1.1.1.in-addr.arpa.) [one.one.one.one.] in 26.738ms
+```
+
+By default it asks the system's resolver (`Resolver`, with its `Source`). Give it a `Client` to ask DNS servers for the PTR records directly (`dig -x @server`); records reached through a CNAME (classless delegation) count.
+
 ## Directly to DNS servers
 
 As `dig` does, with the whole answer:
