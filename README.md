@@ -66,9 +66,9 @@ Every request ends as one `Reply`. Its `Err` says how:
 
 | System | Socket | Normal user | Reply TTL | ICMP errors | Tested |
 |---|---|---|---|---|---|
-| Linux, Android | ICMP datagram socket | yes, for the groups in `net.ipv4.ping_group_range` (most distributions allow all) | yes | yes (read from the socket's error queue) | Debian 13 (Linux 6.12) |
-| macOS, iOS | ICMP datagram socket | yes | yes | yes | macOS 27 |
-| Windows | raw socket | yes: it needs no administrator there | no | where the system delivers them | not yet with v3 (v2 ran on Windows 10) |
+| Linux, Android | ICMP datagram socket | yes, for the groups in `net.ipv4.ping_group_range` (most distributions allow all) | yes | yes (read from the socket's error queue) | Debian 13 (Linux 6.12); CI on Ubuntu |
+| macOS, iOS | ICMP datagram socket | yes | yes | yes | macOS 27; CI on macOS |
+| Windows | raw socket | yes: it needs no administrator there | no | where the system delivers them | CI on Windows Server, as administrator; not yet as a normal user (v2 ran for one on Windows 10) |
 | FreeBSD, NetBSD, OpenBSD, DragonFly, Solaris, illumos, AIX | raw socket | **no**: they have no unprivileged ICMP socket, so only root can ping, as with their own `ping(8)` | yes | yes | not yet with v3 |
 
 When the datagram socket is refused, `Run` tries a raw socket. That works for a process that has the privilege (root, or `CAP_NET_RAW` on Linux). `Run` never asks for privileges. `Pinger.Raw` skips the datagram socket.
