@@ -1,10 +1,11 @@
 // Package ping sends ICMP echo requests and reports what comes back, without
 // root on the systems that allow it.
 //
-// Looking up a name and pinging are separate steps, so each has its own time
-// limit and the address family is chosen when the name is looked up:
+// Run takes addresses. Look names up first, with go-net's dns package or any
+// other way, so that the lookup has its own time limit and the address family
+// is chosen there:
 //
-//	addrs, err := ping.Resolve(ctx, "example.com", "ip")
+//	addrs, err := dns.Lookup(ctx, "example.com", "ip")
 //	if err != nil {
 //		return err
 //	}

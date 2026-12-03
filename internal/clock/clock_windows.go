@@ -1,4 +1,4 @@
-package ping
+package clock
 
 import (
 	"syscall"
@@ -25,10 +25,10 @@ func query(proc *windows.LazyProc) int64 {
 	return v
 }
 
-// ticks reads a monotonic clock, for round-trip times. Go's clock moves in
-// steps of up to a millisecond on Windows, too coarse for a ping on the same
-// network, so this reads the performance counter instead.
-func ticks() time.Duration {
+// Now reads the clock. Go's own clock moves in steps of up to a millisecond on
+// Windows, too coarse for a round trip on the same network, so this reads the
+// performance counter instead.
+func Now() time.Duration {
 	if qpcFreq <= 0 {
 		return time.Since(epoch)
 	}

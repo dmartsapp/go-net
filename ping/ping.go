@@ -10,6 +10,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/dmartsapp/go-net/v3/internal/clock"
 )
 
 // Defaults for a Pinger's zero fields, and the largest payload.
@@ -193,7 +195,7 @@ type target struct {
 // pending is a request waiting for its answer.
 type pending struct {
 	reply    Reply
-	sentAt   time.Duration // ticks() when sent, for the RTT
+	sentAt   time.Duration // clock.Now() when sent, for the RTT
 	key      key
 	deadline time.Time
 	done     bool
@@ -275,7 +277,7 @@ func (r *run) read(s *socket) {
 	failures := 0
 	for {
 		n, ttl, src, err := s.read(buf)
-		at := ticks()
+		at := clock.Now()
 		if err != nil {
 			select {
 			case <-r.done:
@@ -385,15 +387,15 @@ func (r *run) send(seq int) {
 		}
 		msg := t.sock.echo(seq, r.payload)
 		rep.Sent = time.Now()
-		sentAt := ticks()
+		sentAt := clock.Now()
 		err := t.sock.write(msg, t.addr)
 		if err != nil && t.sock.errq != nil {
 			// On Linux a queued ICMP error makes the next send fail with it:
 			// collect the error, then send again.
-			for _, ev := range t.sock.drainErrors(r.buf, ticks()) {
+			for _, ev := range t.sock.drainErrors(r.buf, clock.Now()) {
 				r.match(ev)
 			}
-			rep.Sent, sentAt = time.Now(), ticks()
+			rep.Sent, sentAt = time.Now(), clock.Now()
 			err = t.sock.write(msg, t.addr)
 		}
 		if err != nil {

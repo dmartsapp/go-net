@@ -1,0 +1,140 @@
+package dns
+
+import (
+	"encoding/hex"
+	"fmt"
+	"net/netip"
+	"strconv"
+	"strings"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+// Type is a DNS record type. The constants are golang.org/x/net/dns/dnsmessage's
+// (dnsmessage.TypeA and the rest), plus TypeCAA.
+type Type = dnsmessage.Type
+
+// TypeCAA has no constant in dnsmessage; its records are decoded here (RFC 8659).
+const TypeCAA Type = 257
+
+// Types are the record types ParseType knows by name, in the order to list them.
+var Types = []string{"A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "SRV", "PTR", "CAA"}
+
+var typeByName = map[string]Type{
+	"A": dnsmessage.TypeA, "AAAA": dnsmessage.TypeAAAA, "CNAME": dnsmessage.TypeCNAME, "MX": dnsmessage.TypeMX,
+	"NS": dnsmessage.TypeNS, "TXT": dnsmessage.TypeTXT, "SOA": dnsmessage.TypeSOA, "SRV": dnsmessage.TypeSRV,
+	"PTR": dnsmessage.TypePTR, "CAA": TypeCAA,
+}
+
+// ParseType reads a record type by name, in any case: A, aaaa, MX...
+func ParseType(s string) (Type, error) {
+	if t, ok := typeByName[strings.ToUpper(s)]; ok {
+		return t, nil
+	}
+	return 0, fmt.Errorf("unsupported record type %q (supported: %s)", s, strings.Join(Types, ", "))
+}
+
+// TypeName is t in dig's spelling: A, MX, ... and TYPE65 for a type without a
+// name here.
+func TypeName(t Type) string {
+	for name, known := range typeByName {
+		if known == t {
+			return name
+		}
+	}
+	return "TYPE" + strconv.Itoa(int(t))
+}
+
+var rcodeNames = map[dnsmessage.RCode]string{
+	dnsmessage.RCodeSuccess: "NOERROR", dnsmessage.RCodeFormatError: "FORMERR", dnsmessage.RCodeServerFailure: "SERVFAIL",
+	dnsmessage.RCodeNameError: "NXDOMAIN", dnsmessage.RCodeNotImplemented: "NOTIMP", dnsmessage.RCodeRefused: "REFUSED",
+}
+
+// RCodeName is a response code in dig's spelling: NOERROR, NXDOMAIN, ... and
+// RCODE9 for one without a name here.
+func RCodeName(c dnsmessage.RCode) string {
+	if n, ok := rcodeNames[c]; ok {
+		return n
+	}
+	return "RCODE" + strconv.Itoa(int(c))
+}
+
+// Flags are the header flags that are set, as dig shows them: qr, aa, tc, rd,
+// ra, ad, cd.
+func Flags(h dnsmessage.Header) []string {
+	flags := []string{}
+	for _, f := range []struct {
+		on   bool
+		name string
+	}{{h.Response, "qr"}, {h.Authoritative, "aa"}, {h.Truncated, "tc"}, {h.RecursionDesired, "rd"}, {h.RecursionAvailable, "ra"}, {h.AuthenticData, "ad"}, {h.CheckingDisabled, "cd"}} {
+		if f.on {
+			flags = append(flags, f.name)
+		}
+	}
+	return flags
+}
+
+// Record is a resource record as text, the way dig writes it.
+type Record struct {
+	Name    string   // the owner, fully qualified
+	Type    string   // TypeName of its type
+	TTL     uint32   // seconds
+	Data    string   // the record's data: "192.0.2.1", "10 mail.example.com.", ...
+	Strings []string // a TXT record's strings, as they came; Data joins them
+}
+
+// RecordOf writes one resource record as text.
+func RecordOf(r dnsmessage.Resource) Record {
+	rec := Record{Name: r.Header.Name.String(), Type: TypeName(r.Header.Type), TTL: r.Header.TTL}
+	switch b := r.Body.(type) {
+	case *dnsmessage.AResource:
+		rec.Data = netip.AddrFrom4(b.A).String()
+	case *dnsmessage.AAAAResource:
+		rec.Data = netip.AddrFrom16(b.AAAA).String()
+	case *dnsmessage.CNAMEResource:
+		rec.Data = b.CNAME.String()
+	case *dnsmessage.NSResource:
+		rec.Data = b.NS.String()
+	case *dnsmessage.PTRResource:
+		rec.Data = b.PTR.String()
+	case *dnsmessage.MXResource:
+		rec.Data = fmt.Sprintf("%d %s", b.Pref, b.MX)
+	case *dnsmessage.SRVResource:
+		rec.Data = fmt.Sprintf("%d %d %d %s", b.Priority, b.Weight, b.Port, b.Target)
+	case *dnsmessage.SOAResource:
+		rec.Data = fmt.Sprintf("%s %s %d %d %d %d %d", b.NS, b.MBox, b.Serial, b.Refresh, b.Retry, b.Expire, b.MinTTL)
+	case *dnsmessage.TXTResource:
+		rec.Strings = append([]string{}, b.TXT...)
+		rec.Data = strings.Join(b.TXT, "")
+	case *dnsmessage.UnknownResource:
+		if r.Header.Type == TypeCAA {
+			rec.Data = caaText(b.Data)
+		} else {
+			rec.Data = fmt.Sprintf("\\# %d %s", len(b.Data), hex.EncodeToString(b.Data))
+		}
+	default:
+		rec.Data = "?"
+	}
+	return rec
+}
+
+// caaText writes a CAA record as flags, tag and value: 0 issue "letsencrypt.org".
+func caaText(data []byte) string {
+	if len(data) < 2 || 2+int(data[1]) > len(data) {
+		return fmt.Sprintf("\\# %d %s", len(data), hex.EncodeToString(data))
+	}
+	tagLen := int(data[1])
+	return fmt.Sprintf("%d %s %s", data[0], string(data[2:2+tagLen]), strconv.Quote(string(data[2+tagLen:])))
+}
+
+// Records writes a section of a message as text, leaving out the EDNS
+// pseudo-record (OPT).
+func Records(section []dnsmessage.Resource) []Record {
+	out := make([]Record, 0, len(section))
+	for _, r := range section {
+		if r.Header.Type != dnsmessage.TypeOPT {
+			out = append(out, RecordOf(r))
+		}
+	}
+	return out
+}

@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"time"
 
+	"github.com/dmartsapp/go-net/v3/dns"
 	"github.com/dmartsapp/go-net/v3/ping"
 )
 
@@ -18,7 +19,7 @@ func Example() {
 	defer stop()
 
 	lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
-	addrs, err := ping.Resolve(lookup, "example.com", "ip")
+	addrs, err := dns.Lookup(lookup, "example.com", "ip")
 	cancel()
 	if err != nil {
 		fmt.Println(err)

@@ -1,0 +1,143 @@
+package dns
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/netip"
+	"strings"
+)
+
+// Resolver looks names and addresses up the way every other program on the
+// machine does: through the system's resolver, with its hosts file, search
+// domains and DNS servers. Its zero value is ready to use.
+type Resolver struct {
+	// Source picks the local address the lookup's queries leave from (see
+	// go-net's source package). Setting it makes the lookup use Go's own
+	// resolver, which reads the same configuration: the system's resolver
+	// cannot be told where to send from.
+	Source func(dst netip.Addr) (netip.Addr, error)
+}
+
+// Lookup is Resolver.Lookup with the zero Resolver.
+func Lookup(ctx context.Context, host, network string) ([]netip.Addr, error) {
+	return (&Resolver{}).Lookup(ctx, host, network)
+}
+
+// Reverse is Resolver.Reverse with the zero Resolver.
+func Reverse(ctx context.Context, addr netip.Addr) ([]string, error) {
+	return (&Resolver{}).Reverse(ctx, addr)
+}
+
+// Lookup returns the addresses of host, a name or an IP address, for network
+// "ip" (IPv4 and IPv6), "ip4" or "ip6"; "" means "ip". ctx bounds the lookup:
+// give it a deadline to limit how long it may take.
+//
+// The addresses come back in the resolver's order, without repeats, and with
+// IPv4-mapped IPv6 addresses as IPv4. An error means there is no address of the
+// family asked for; it is a *net.DNSError when the resolver says so.
+func (r *Resolver) Lookup(ctx context.Context, host, network string) ([]netip.Addr, error) {
+	name := map[string]string{"ip": "IP", "ip4": "IPv4", "ip6": "IPv6"}
+	if network == "" {
+		network = "ip"
+	}
+	if name[network] == "" {
+		return nil, fmt.Errorf("dns: unknown network %q (want ip, ip4 or ip6)", network)
+	}
+	// An address of the other family gets the error below, clearer than the
+	// resolver's for a literal.
+	var found []netip.Addr
+	if a, err := netip.ParseAddr(host); err == nil {
+		found = []netip.Addr{a}
+	} else if found, err = r.resolver().LookupNetIP(ctx, network, host); err != nil {
+		return nil, err
+	}
+	out := make([]netip.Addr, 0, len(found))
+	seen := make(map[netip.Addr]bool, len(found))
+	for _, a := range found {
+		a = a.Unmap()
+		if seen[a] || network == "ip4" && !a.Is4() || network == "ip6" && !a.Is6() {
+			continue
+		}
+		seen[a] = true
+		out = append(out, a)
+	}
+	if len(out) == 0 {
+		return nil, &net.DNSError{Err: "no " + name[network] + " address", Name: host, IsNotFound: true}
+	}
+	return out, nil
+}
+
+// Reverse returns the names addr maps back to: its PTR records, asked for
+// under ReverseName(addr). ctx bounds the lookup.
+//
+// An address without a PTR record is an error, a *net.DNSError with IsNotFound
+// set: many addresses have none, and knowing that is usually why one asks. As
+// with net.Resolver.LookupAddr, names can come together with an error about
+// records the resolver dropped as malformed; the names are still good.
+func (r *Resolver) Reverse(ctx context.Context, addr netip.Addr) ([]string, error) {
+	if !addr.IsValid() {
+		return nil, fmt.Errorf("dns: no address to look up")
+	}
+	addr = addr.Unmap()
+	names, err := r.resolver().LookupAddr(ctx, addr.String())
+	if len(names) == 0 && err == nil {
+		err = &net.DNSError{Err: "no PTR record", Name: addr.String(), IsNotFound: true}
+	}
+	return names, err
+}
+
+func (r *Resolver) resolver() *net.Resolver {
+	if r.Source == nil {
+		return net.DefaultResolver
+	}
+	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, server string) (net.Conn, error) {
+		var d net.Dialer
+		if err := bindSource(&d, network, server, r.Source); err != nil {
+			return nil, err
+		}
+		return d.DialContext(ctx, network, server)
+	}}
+}
+
+// bindSource sets d's local address for a dial to server ("address:port") over
+// network ("udp", "tcp6", ...), as source picks it.
+func bindSource(d *net.Dialer, network, server string, source func(netip.Addr) (netip.Addr, error)) error {
+	if source == nil {
+		return nil
+	}
+	ap, err := netip.ParseAddrPort(server)
+	if err != nil {
+		return fmt.Errorf("dns: cannot bind a source address for %s: %w", server, err)
+	}
+	src, err := source(ap.Addr().Unmap())
+	if err != nil || !src.IsValid() {
+		return err
+	}
+	ip, zone := src.Unmap().AsSlice(), src.Zone()
+	if strings.HasPrefix(network, "tcp") {
+		d.LocalAddr = &net.TCPAddr{IP: ip, Zone: zone}
+	} else {
+		d.LocalAddr = &net.UDPAddr{IP: ip, Zone: zone}
+	}
+	return nil
+}
+
+// ReverseName is the name a PTR query for addr is asked under: the address
+// reversed, under in-addr.arpa (IPv4) or ip6.arpa (IPv6, one label per hex
+// digit), as RFC 1035 section 3.5 and RFC 3596 section 2.5 say. An IPv4-mapped
+// IPv6 address is asked for as the IPv4 address it holds, as resolvers do.
+func ReverseName(addr netip.Addr) string {
+	addr = addr.Unmap()
+	if addr.Is4() {
+		b := addr.As4()
+		return fmt.Sprintf("%d.%d.%d.%d.in-addr.arpa.", b[3], b[2], b[1], b[0])
+	}
+	b := addr.As16()
+	var sb strings.Builder
+	for i := len(b) - 1; i >= 0; i-- {
+		fmt.Fprintf(&sb, "%x.%x.", b[i]&0x0f, b[i]>>4)
+	}
+	sb.WriteString("ip6.arpa.")
+	return sb.String()
+}

@@ -52,9 +52,6 @@ func init() { echoIDs.Store(rand.Uint32()) }
 
 func nextID() int { return int(echoIDs.Add(1) & 0xffff) }
 
-// epoch is where ticks counts from.
-var epoch = time.Now()
-
 // key identifies the request an answer belongs to.
 type key struct {
 	addr    netip.Addr // the destination, without a zone
@@ -65,7 +62,7 @@ type key struct {
 // one of the socket's requests.
 type event struct {
 	key     key
-	at      time.Duration // ticks() when it was read
+	at      time.Duration // clock.Now() when it was read
 	ttl     int
 	from    netip.Addr
 	icmpErr *ICMPError // nil for an echo reply
