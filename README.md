@@ -21,7 +21,7 @@ More modules come as shint's other commands move here: Wake-on-LAN, NTP, TLS cer
 go get github.com/dmartsapp/go-net/ping@latest
 ```
 
-Requires Go 1.27.1 or newer. Nothing is tagged yet; the first versions come out with shint v4.6.0.
+Requires Go 1.27.1 or newer. Every module is at **v0.1.0**: ready to use, with an API that may still change until v1.0.0, which comes once shint has shipped on them.
 
 ## How every module works
 
@@ -69,7 +69,7 @@ go run ./dig -x -c 3 1.1.1.1
 
 ## Versions
 
-Each module is tagged on its own, with its directory in front: `ping/v1.0.0`, `dns/v1.2.0`. The repository's plain tags (`v0.9.0` to `v2.0.1`) are go-ping's.
+Each module is tagged on its own, with its directory in front: `ping/v0.1.0`, `dns/v0.1.0`, and so on; `go get github.com/dmartsapp/go-net/ping@latest` picks the newest. The repository's plain tags (`v0.9.0` to `v2.0.1`) are go-ping's.
 
 ## Coming from go-ping
 
