@@ -46,7 +46,7 @@ Pinging 1.1.1.1 three times prints:
 - **The lookup is its own step.** Give `Resolve` a context with a deadline to limit the lookup. Or pass `Run` addresses you found yourself.
 - **`Run` can be stopped.** When its context ends (Ctrl+C, a deadline), `Run` returns at once with every request that had finished, so statistics can still be printed.
 - **Requests go out on time,** one round every `Interval` to every address, whether or not earlier requests were answered, as `ping(8)` does. `Jitter` adds a random wait to each interval.
-- **Times are measured to the nanosecond** (`time.Duration`), so a loopback ping shows `0.193ms`, not `0ms`.
+- **Times are `time.Duration`s from the system's finest clock** (the performance counter on Windows), so a loopback ping shows `0.193ms`, not `0ms`.
 - **`HopLimit`** sets the TTL / hop limit of the requests, and **`Source`** picks the local address to send from for each destination.
 - [`examples/ping`](examples/ping/main.go) is a small `ping(8)` built on the package: `go run ./examples/ping -c 4 example.com`.
 

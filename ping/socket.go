@@ -52,6 +52,9 @@ func init() { echoIDs.Store(rand.Uint32()) }
 
 func nextID() int { return int(echoIDs.Add(1) & 0xffff) }
 
+// epoch is where ticks counts from.
+var epoch = time.Now()
+
 // key identifies the request an answer belongs to.
 type key struct {
 	addr    netip.Addr // the destination, without a zone
@@ -62,7 +65,7 @@ type key struct {
 // one of the socket's requests.
 type event struct {
 	key     key
-	recv    time.Time
+	at      time.Duration // ticks() when it was read
 	ttl     int
 	from    netip.Addr
 	icmpErr *ICMPError // nil for an echo reply
@@ -70,7 +73,7 @@ type event struct {
 
 // errorQueue reads the ICMP errors a Linux datagram socket queues (IP_RECVERR).
 type errorQueue interface {
-	drain(s *socket, buf []byte, now time.Time) []event
+	drain(s *socket, buf []byte, at time.Duration) []event
 }
 
 // socket is one ICMP socket of a run.
@@ -183,11 +186,11 @@ func (s *socket) read(buf []byte) (n, ttl int, src netip.Addr, err error) {
 	return n, ttl, addrOf(from), err
 }
 
-func (s *socket) drainErrors(buf []byte, now time.Time) []event {
+func (s *socket) drainErrors(buf []byte, at time.Duration) []event {
 	if s.errq == nil {
 		return nil
 	}
-	return s.errq.drain(s, buf, now)
+	return s.errq.drain(s, buf, at)
 }
 
 func (s *socket) key(addr netip.Addr, id, seq int) key {

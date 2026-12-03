@@ -88,7 +88,7 @@ const sizeofSockExtendedErr = 16
 type linuxErrors struct{ rc syscall.RawConn }
 
 // drain reads every ICMP error queued on the socket, without waiting.
-func (q linuxErrors) drain(s *socket, buf []byte, now time.Time) []event {
+func (q linuxErrors) drain(s *socket, buf []byte, at time.Duration) []event {
 	var evs []event
 	oob := make([]byte, 512)
 	for {
@@ -103,7 +103,7 @@ func (q linuxErrors) drain(s *socket, buf []byte, now time.Time) []event {
 			return evs // EAGAIN: the queue is empty
 		}
 		if ev, ok := s.parseQueued(buf[:n], oob[:oobn], from); ok {
-			ev.recv = now
+			ev.at = at
 			evs = append(evs, ev)
 		}
 	}

@@ -193,6 +193,7 @@ type target struct {
 // pending is a request waiting for its answer.
 type pending struct {
 	reply    Reply
+	sentAt   time.Duration // ticks() when sent, for the RTT
 	key      key
 	deadline time.Time
 	done     bool
@@ -274,7 +275,7 @@ func (r *run) read(s *socket) {
 	failures := 0
 	for {
 		n, ttl, src, err := s.read(buf)
-		now := time.Now()
+		at := ticks()
 		if err != nil {
 			select {
 			case <-r.done:
@@ -285,7 +286,7 @@ func (r *run) read(s *socket) {
 				return
 			}
 			// On Linux a failed read is how the socket says an ICMP error is queued.
-			queued := s.drainErrors(buf, now)
+			queued := s.drainErrors(buf, at)
 			if !r.deliver(queued...) {
 				return
 			}
@@ -300,7 +301,7 @@ func (r *run) read(s *socket) {
 		}
 		failures = 0
 		if ev, ok := s.parse(buf[:n], src); ok {
-			ev.recv, ev.ttl = now, ttl
+			ev.at, ev.ttl = at, ttl
 			if !r.deliver(ev) {
 				return
 			}
@@ -384,14 +385,15 @@ func (r *run) send(seq int) {
 		}
 		msg := t.sock.echo(seq, r.payload)
 		rep.Sent = time.Now()
+		sentAt := ticks()
 		err := t.sock.write(msg, t.addr)
 		if err != nil && t.sock.errq != nil {
 			// On Linux a queued ICMP error makes the next send fail with it:
 			// collect the error, then send again.
-			for _, ev := range t.sock.drainErrors(r.buf, time.Now()) {
+			for _, ev := range t.sock.drainErrors(r.buf, ticks()) {
 				r.match(ev)
 			}
-			rep.Sent = time.Now()
+			rep.Sent, sentAt = time.Now(), ticks()
 			err = t.sock.write(msg, t.addr)
 		}
 		if err != nil {
@@ -399,7 +401,7 @@ func (r *run) send(seq int) {
 			r.finish(rep)
 			continue
 		}
-		pd := &pending{reply: rep, key: t.sock.key(t.addr, t.sock.id, seq), deadline: rep.Sent.Add(r.timeout)}
+		pd := &pending{reply: rep, sentAt: sentAt, key: t.sock.key(t.addr, t.sock.id, seq), deadline: rep.Sent.Add(r.timeout)}
 		r.pending[pd.key] = pd
 		r.queue = append(r.queue, pd)
 	}
@@ -414,7 +416,7 @@ func (r *run) match(ev event) {
 	delete(r.pending, ev.key)
 	pd.done = true
 	rep := pd.reply
-	rep.RTT = ev.recv.Sub(rep.Sent)
+	rep.RTT = max(ev.at-pd.sentAt, 0)
 	rep.TTL = ev.ttl
 	rep.From = ev.from
 	if ev.icmpErr != nil {
