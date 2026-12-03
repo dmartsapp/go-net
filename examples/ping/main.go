@@ -1,7 +1,7 @@
-// Command ping is a small ping(8) built on the ping package, to show its use
-// and to try it on a system:
+// Command ping is a small ping(8) built on go-net's ping, dns and iface
+// modules, to show their use and to try them on a system:
 //
-//	go run ./examples/ping -c 4 example.com
+//	go run ./ping -c 4 example.com
 //
 // It runs until Ctrl+C without -c, and prints the statistics either way.
 package main
@@ -17,9 +17,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dmartsapp/go-net/v3/dns"
-	"github.com/dmartsapp/go-net/v3/ping"
-	"github.com/dmartsapp/go-net/v3/source"
+	"github.com/dmartsapp/go-net/dns"
+	"github.com/dmartsapp/go-net/iface"
+	"github.com/dmartsapp/go-net/ping"
 )
 
 func main() {
@@ -67,12 +67,12 @@ func main() {
 		OnReply:  func(r ping.Reply) { fmt.Println(r) },
 	}
 	if *from != "" {
-		picker, err := source.Interface(*from)
+		ifc, err := iface.Find(*from)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "ping: -I:", err)
 			os.Exit(2)
 		}
-		p.Source = picker.For
+		p.Source = ifc.SourceFor
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

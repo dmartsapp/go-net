@@ -4,17 +4,15 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
-
-	"golang.org/x/sys/windows"
 )
 
 var (
-	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
+	kernel32 = syscall.NewLazyDLL("kernel32.dll") // a KnownDLL: always the system's own
 	qpc      = kernel32.NewProc("QueryPerformanceCounter")
 	qpcFreq  = query(kernel32.NewProc("QueryPerformanceFrequency"))
 )
 
-func query(proc *windows.LazyProc) int64 {
+func query(proc *syscall.LazyProc) int64 {
 	if proc.Find() != nil {
 		return 0
 	}

@@ -1,4 +1,4 @@
-module github.com/dmartsapp/go-net/v3
+module github.com/dmartsapp/go-net/ping
 
 go 1.27.1
 

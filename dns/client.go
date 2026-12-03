@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"github.com/dmartsapp/go-net/v3/internal/clock"
+	"github.com/dmartsapp/go-net/dns/internal/clock"
 )
 
 // DefaultTimeout is how long a Client waits for each server when
@@ -52,7 +52,7 @@ type Client struct {
 	NoRecurse bool
 
 	// Source picks the local address the queries leave from (see go-net's
-	// source package). nil, or a zero netip.Addr, leaves it to the system.
+	// iface module). nil, or a zero netip.Addr, leaves it to the system.
 	Source func(dst netip.Addr) (netip.Addr, error)
 }
 

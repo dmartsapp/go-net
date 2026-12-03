@@ -1,4 +1,4 @@
-package source
+package iface
 
 import (
 	"errors"
@@ -32,7 +32,7 @@ func fakeTable(t *testing.T, table map[string][]string) {
 	}
 }
 
-func TestInterface(t *testing.T) {
+func TestFind(t *testing.T) {
 	fakeTable(t, map[string][]string{
 		"en0":    {"192.168.1.20/24", "fe80::1/64", "2001:db8::20/64"},
 		"net0":   {"10.0.0.5/8"},
@@ -40,57 +40,65 @@ func TestInterface(t *testing.T) {
 		"down0":  nil,
 	})
 
-	p, err := Interface("EN0")
-	if err != nil || p.Name() != "en0" || len(p.Addrs()) != 3 {
-		t.Fatalf("Interface(EN0) = %v, %v", p, err)
+	ifc, err := Find("EN0")
+	if err != nil || ifc.Name != "en0" || len(ifc.Addrs) != 3 {
+		t.Fatalf("Find(EN0) = %v, %v", ifc, err)
 	}
-	if p.Addrs()[1] != netip.MustParseAddr("fe80::1%en0") {
-		t.Errorf("link-local address %v has no zone", p.Addrs()[1])
-	}
-
-	p, err = Interface("net0")
-	if err != nil || len(p.Addrs()) != 2 {
-		t.Errorf("net0 with its logical net0:1: %v, %v", p, err)
+	if ifc.Addrs[1] != netip.MustParseAddr("fe80::1%en0") {
+		t.Errorf("link-local address %v has no zone", ifc.Addrs[1])
 	}
 
-	p, err = Interface("2001:db8::20")
-	if err != nil || len(p.Addrs()) != 1 || p.Name() != "2001:db8::20" {
-		t.Errorf("by address: %v, %v", p, err)
+	ifc, err = Find("net0")
+	if err != nil || len(ifc.Addrs) != 2 {
+		t.Errorf("net0 with its logical net0:1: %v, %v", ifc, err)
 	}
 
-	if _, err := Interface("192.0.2.99"); err == nil || !strings.Contains(err.Error(), "no address 192.0.2.99") {
+	ifc, err = Find("2001:db8::20")
+	if err != nil || len(ifc.Addrs) != 1 || ifc.Name != "2001:db8::20" {
+		t.Errorf("by address: %v, %v", ifc, err)
+	}
+
+	if _, err := Find("192.0.2.99"); err == nil || !strings.Contains(err.Error(), "no address 192.0.2.99") {
 		t.Errorf("an address this machine lacks: %v", err)
 	}
-	if _, err := Interface("down0"); err == nil || !strings.Contains(err.Error(), "no address to send from") {
+	if _, err := Find("down0"); err == nil || !strings.Contains(err.Error(), "no address to send from") {
 		t.Errorf("an interface without addresses: %v", err)
 	}
-	var noIfc *NoInterfaceError
-	if _, err := Interface("wlan\x1b9"); !errors.As(err, &noIfc) || !strings.Contains(err.Error(), `wlan\x1b9`) || len(noIfc.Available) != 4 {
+	var notFound *NotFoundError
+	if _, err := Find("wlan\x1b9"); !errors.As(err, &notFound) || !strings.Contains(err.Error(), `wlan\x1b9`) || len(notFound.Available) != 4 {
 		t.Errorf("an unknown name: %v", err)
 	}
 }
 
-func TestFor(t *testing.T) {
-	p := Addrs(netip.MustParseAddr("192.168.1.20"), netip.MustParseAddr("fe80::1%en0"), netip.MustParseAddr("2001:db8::20"))
+func addrs(list ...string) *Interface {
+	ifc := &Interface{Name: "test0"}
+	for _, a := range list {
+		ifc.Addrs = append(ifc.Addrs, netip.MustParseAddr(a))
+	}
+	return ifc
+}
+
+func TestSourceFor(t *testing.T) {
+	p := addrs("192.168.1.20", "fe80::1%en0", "2001:db8::20")
 	for _, c := range []struct{ dst, want string }{
 		{"198.51.100.1", "192.168.1.20"},
 		{"::ffff:198.51.100.1", "192.168.1.20"},
 		{"2001:db8:1::1", "2001:db8::20"},
 		{"fe80::99", "fe80::1%en0"},
 	} {
-		if got, err := p.For(netip.MustParseAddr(c.dst)); err != nil || got != netip.MustParseAddr(c.want) {
+		if got, err := p.SourceFor(netip.MustParseAddr(c.dst)); err != nil || got != netip.MustParseAddr(c.want) {
 			t.Errorf("For(%s) = %v, %v; want %s", c.dst, got, err, c.want)
 		}
 	}
 
-	onlyLinkLocal := Addrs(netip.MustParseAddr("fe80::1%en0"))
-	if got, err := onlyLinkLocal.For(netip.MustParseAddr("2001:db8::1")); err != nil || got != netip.MustParseAddr("fe80::1%en0") {
+	onlyLinkLocal := addrs("fe80::1%en0")
+	if got, err := onlyLinkLocal.SourceFor(netip.MustParseAddr("2001:db8::1")); err != nil || got != netip.MustParseAddr("fe80::1%en0") {
 		t.Errorf("no global address: For = %v, %v; want the link-local one", got, err)
 	}
-	if _, err := Addrs(netip.MustParseAddr("192.168.1.20")).For(netip.MustParseAddr("2001:db8::1")); err == nil || !strings.Contains(err.Error(), "no IPv6 address") {
+	if _, err := addrs("192.168.1.20").SourceFor(netip.MustParseAddr("2001:db8::1")); err == nil || !strings.Contains(err.Error(), "no IPv6 address") {
 		t.Errorf("no address of the family: %v", err)
 	}
-	if _, err := p.For(netip.Addr{}); err == nil {
+	if _, err := p.SourceFor(netip.Addr{}); err == nil {
 		t.Error("the zero address was accepted")
 	}
 }
@@ -104,11 +112,11 @@ func TestLoopbackForReal(t *testing.T) {
 		if ifc.Flags&net.FlagLoopback == 0 {
 			continue
 		}
-		p, err := Interface(ifc.Name)
+		found, err := Find(ifc.Name)
 		if err != nil {
-			t.Fatalf("Interface(%q): %v", ifc.Name, err)
+			t.Fatalf("Find(%q): %v", ifc.Name, err)
 		}
-		if a, err := p.For(netip.MustParseAddr("127.0.0.1")); err == nil && !a.IsLoopback() {
+		if a, err := found.SourceFor(netip.MustParseAddr("127.0.0.1")); err == nil && !a.IsLoopback() {
 			t.Errorf("loopback interface gave %s", a)
 		}
 		return

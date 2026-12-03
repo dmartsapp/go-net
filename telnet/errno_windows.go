@@ -1,4 +1,4 @@
-package tcp
+package telnet
 
 import "syscall"
 

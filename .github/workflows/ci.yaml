@@ -5,29 +5,42 @@ on:
     branches: ['**']
   pull_request:
 
+# Each directory below is a Go module of its own; every job builds and tests
+# each one on its own, without go.work, as the people who use it get it.
+env:
+  GOWORK: 'off'
+
 jobs:
   lint-and-vuln-check:
-    name: Lint and Vulnerability Check
+    name: Lint and vulnerability check (${{ matrix.module }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [ping, dns, telnet, iface, examples]
     steps:
       - uses: actions/checkout@v5
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: ${{ matrix.module }}/go.mod
           check-latest: true
 
       - name: Run linting
         uses: reviewdog/action-golangci-lint@v2
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          workdir: ${{ matrix.module }}
           reporter: github-pr-review
           fail_level: error
           level: info
 
       - name: Run vulnerability check
         uses: golang/govulncheck-action@v1
+        with:
+          work-dir: ${{ matrix.module }}
+          go-version-file: ${{ matrix.module }}/go.mod
 
   test:
     name: Test (${{ matrix.os }})
@@ -37,24 +50,29 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: ping/go.mod
           check-latest: true
 
       - name: Let every group open ICMP datagram sockets (Linux)
         if: runner.os == 'Linux'
         run: sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
 
-      - name: go vet
-        run: go vet ./...
-
-      - name: go test -race
-        run: go test ./... -race -v
+      - name: go vet and go test -race, module by module
+        run: |
+          for m in ping dns telnet iface examples; do
+            echo "::group::$m"
+            (cd "$m" && go vet ./... && go test ./... -race -v) || exit 1
+            echo "::endgroup::"
+          done
 
   cross-compile:
     name: Cross-compile check
@@ -87,8 +105,11 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: ping/go.mod
           check-latest: true
 
-      - name: Build every package for ${{ matrix.goos }}/${{ matrix.goarch }}
-        run: go build ./...
+      - name: Build every module for ${{ matrix.goos }}/${{ matrix.goarch }}
+        run: |
+          for m in ping dns telnet iface examples; do
+            (cd "$m" && go build ./...) || exit 1
+          done

@@ -1,9 +1,9 @@
-// Command dig is a small dig built on the dns package, to show its use and to
-// try it on a system:
+// Command dig is a small dig built on go-net's dns and iface modules, to show
+// their use and to try them on a system:
 //
-//	go run ./examples/dig example.com MX @1.1.1.1
-//	go run ./examples/dig -x 1.1.1.1      # reverse, through the system's resolver
-//	go run ./examples/dig -zone www.example.com
+//	go run ./dig example.com MX @1.1.1.1
+//	go run ./dig -x 1.1.1.1      # reverse, through the system's resolver
+//	go run ./dig -zone www.example.com
 package main
 
 import (
@@ -17,8 +17,8 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"github.com/dmartsapp/go-net/v3/dns"
-	"github.com/dmartsapp/go-net/v3/source"
+	"github.com/dmartsapp/go-net/dns"
+	"github.com/dmartsapp/go-net/iface"
 )
 
 func main() {
@@ -39,11 +39,11 @@ func main() {
 	}
 	var pick func(netip.Addr) (netip.Addr, error)
 	if *from != "" {
-		p, err := source.Interface(*from)
+		ifc, err := iface.Find(*from)
 		if err != nil {
 			fail(err)
 		}
-		pick = p.For
+		pick = ifc.SourceFor
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4**timeout)
 	defer cancel()

@@ -1,0 +1,12 @@
+// For working on the modules side by side (editor, go build from the root).
+// CI sets GOWORK=off: each module is built and tested on its own, as the
+// people who use it get it.
+go 1.27.1
+
+use (
+	./dns
+	./examples
+	./iface
+	./ping
+	./telnet
+)

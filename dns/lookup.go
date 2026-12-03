@@ -13,7 +13,7 @@ import (
 // domains and DNS servers. Its zero value is ready to use.
 type Resolver struct {
 	// Source picks the local address the lookup's queries leave from (see
-	// go-net's source package). Setting it makes the lookup use Go's own
+	// go-net's iface module). Setting it makes the lookup use Go's own
 	// resolver, which reads the same configuration: the system's resolver
 	// cannot be told where to send from.
 	Source func(dst netip.Addr) (netip.Addr, error)

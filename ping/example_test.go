@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"time"
 
-	"github.com/dmartsapp/go-net/v3/dns"
-	"github.com/dmartsapp/go-net/v3/ping"
+	"github.com/dmartsapp/go-net/ping"
 )
 
 // Ping a host four times, printing each reply as it comes, then the
@@ -19,7 +19,7 @@ func Example() {
 	defer stop()
 
 	lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
-	addrs, err := dns.Lookup(lookup, "example.com", "ip")
+	addrs, err := net.DefaultResolver.LookupNetIP(lookup, "ip", "example.com") // or go-net's dns.Lookup
 	cancel()
 	if err != nil {
 		fmt.Println(err)

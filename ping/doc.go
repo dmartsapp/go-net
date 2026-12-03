@@ -1,7 +1,7 @@
 // Package ping sends ICMP echo requests and reports what comes back, without
 // root on the systems that allow it.
 //
-// Run takes addresses. Look names up first, with go-net's dns package or any
+// Run takes addresses. Look names up first, with go-net's dns module or any
 // other way, so that the lookup has its own time limit and the address family
 // is chosen there:
 //

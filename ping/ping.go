@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dmartsapp/go-net/v3/internal/clock"
+	"github.com/dmartsapp/go-net/ping/internal/clock"
 )
 
 // Defaults for a Pinger's zero fields, and the largest payload.
@@ -59,7 +59,8 @@ type Pinger struct {
 	HopLimit int
 
 	// Source picks the local address to send to each destination from: an
-	// address of this machine, of the destination's family. nil, or a zero
+	// address of this machine, of the destination's family (go-net's iface
+	// module picks one from an interface). nil, or a zero
 	// netip.Addr, leaves the choice to the system. A destination for which
 	// Source returns an error is not pinged: each of its requests ends with
 	// that error.

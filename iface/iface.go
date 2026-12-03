@@ -1,17 +1,18 @@
-// Package source picks the local address traffic leaves from: one of an
-// interface's own addresses, chosen to suit each destination.
+// Package iface finds a network interface and picks, from its own addresses,
+// the one to send to each destination from. That is how shint's --interface
+// works.
 //
 // Binding the source address is the portable, unprivileged way to send from an
 // interface (curl --interface does the same); binding a device by name needs
-// privileges on some systems. A Picker's For method fits the Source field of
-// the other go-net packages:
+// privileges on some systems. An Interface's SourceFor method fits the Source
+// field of go-net's ping, telnet and dns modules:
 //
-//	from, err := source.Interface("en0")
+//	ifc, err := iface.Find("en0")
 //	if err != nil {
 //		return err
 //	}
-//	p := &ping.Pinger{Count: 4, Source: from.For}
-package source
+//	p := &ping.Pinger{Count: 4, Source: ifc.SourceFor}
+package iface
 
 import (
 	"errors"
@@ -22,19 +23,24 @@ import (
 	"unicode"
 )
 
-// Picker chooses, for each destination, the address to send from.
-type Picker struct {
-	name  string
-	addrs []netip.Addr
+// Interface is a network interface and the addresses traffic may leave it from.
+type Interface struct {
+	// Name is the interface's name as the system spells it, or the address
+	// Find was given.
+	Name string
+
+	// Addrs are its IP addresses. A link-local IPv6 address carries the
+	// interface as its zone.
+	Addrs []netip.Addr
 }
 
-// Interface returns a Picker for name: an interface, by its name in any case
-// (en0, eth0, "Ethernet 2"), or an address this machine has. On Solaris and
-// illumos an interface includes its logical interfaces (net0:1, net0:2, ...),
-// where those systems put some of its addresses.
-func Interface(name string) (*Picker, error) {
+// Find finds the interface called name, in any case (en0, eth0, "Ethernet 2"),
+// or the one that has name as its address; the Interface then holds just that
+// address. On Solaris and illumos an interface includes its logical interfaces
+// (net0:1, net0:2, ...), where those systems put some of its addresses.
+func Find(name string) (*Interface, error) {
 	if name == "" {
-		return nil, errors.New("source: no interface named")
+		return nil, errors.New("iface: no interface named")
 	}
 	list, err := interfaces()
 	if err != nil {
@@ -45,7 +51,7 @@ func Interface(name string) (*Picker, error) {
 		for _, ifc := range list {
 			for _, have := range interfaceAddrs(ifc) {
 				if have.WithZone("") == a.WithZone("") {
-					return &Picker{name: name, addrs: []netip.Addr{have}}, nil
+					return &Interface{Name: name, Addrs: []netip.Addr{have}}, nil
 				}
 			}
 		}
@@ -66,46 +72,23 @@ func Interface(name string) (*Picker, error) {
 		if len(addrs) == 0 {
 			return nil, fmt.Errorf("interface %s has no address to send from (is it up?)", ifc.Name)
 		}
-		return &Picker{name: ifc.Name, addrs: addrs}, nil
+		return &Interface{Name: ifc.Name, Addrs: addrs}, nil
 	}
-	return nil, &NoInterfaceError{Name: name, Available: names}
+	return nil, &NotFoundError{Name: name, Available: names}
 }
 
-// Addrs returns a Picker that sends from the given addresses, which should be
-// this machine's. It is for addresses found some other way; Interface checks
-// them.
-func Addrs(addrs ...netip.Addr) *Picker {
-	p := &Picker{}
-	for _, a := range addrs {
-		if a.IsValid() {
-			p.addrs = append(p.addrs, a.Unmap())
-		}
-	}
-	if len(p.addrs) > 0 {
-		p.name = p.addrs[0].String()
-	}
-	return p
-}
-
-// Name is the interface's name, as the system spells it, or the address the
-// Picker was made from.
-func (p *Picker) Name() string { return p.name }
-
-// Addrs are the addresses traffic may leave from. A link-local IPv6 address
-// carries its interface as its zone.
-func (p *Picker) Addrs() []netip.Addr { return append([]netip.Addr(nil), p.addrs...) }
-
-// For picks the address to send to dst from: one of dst's family. For an IPv6
-// destination it is a link-local address when dst is link-local, and otherwise
-// one that is not, when there is one.
-func (p *Picker) For(dst netip.Addr) (netip.Addr, error) {
+// SourceFor picks the address to send to dst from: one of dst's family. For an
+// IPv6 destination it is a link-local address when dst is link-local, and
+// otherwise one that is not, when there is one.
+func (i *Interface) SourceFor(dst netip.Addr) (netip.Addr, error) {
 	if !dst.IsValid() {
-		return netip.Addr{}, errors.New("source: no destination address")
+		return netip.Addr{}, errors.New("iface: no destination address")
 	}
 	dst = dst.Unmap()
 	linkLocal := dst.Is6() && dst.IsLinkLocalUnicast()
 	var fallback netip.Addr
-	for _, a := range p.addrs {
+	for _, a := range i.Addrs {
+		a = a.Unmap()
 		if a.Is4() != dst.Is4() {
 			continue
 		}
@@ -123,18 +106,18 @@ func (p *Picker) For(dst netip.Addr) (netip.Addr, error) {
 	if dst.Is4() {
 		family = "IPv4"
 	}
-	return netip.Addr{}, fmt.Errorf("%s has no %s address to send from", p.name, family)
+	return netip.Addr{}, fmt.Errorf("%s has no %s address to send from", i.Name, family)
 }
 
-// NoInterfaceError is Interface's error for a name that is no interface. The
-// names that are help on systems whose names are long and easy to get wrong
+// NotFoundError is Find's error for a name that is no interface. The names
+// there are help on systems whose names are long and easy to get wrong
 // (Windows: "Ethernet 2", "Wi-Fi").
-type NoInterfaceError struct {
+type NotFoundError struct {
 	Name      string   // as given
 	Available []string // the interfaces there are
 }
 
-func (e *NoInterfaceError) Error() string {
+func (e *NotFoundError) Error() string {
 	return fmt.Sprintf("no such interface %s (available: %s)", printable(e.Name), strings.Join(e.Available, ", "))
 }
 
