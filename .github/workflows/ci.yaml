@@ -66,6 +66,13 @@ jobs:
             goarch: arm64
           - goos: android
             goarch: amd64
+        include:
+          - goos: dragonfly
+            goarch: amd64
+          - goos: illumos
+            goarch: amd64
+          - goos: aix
+            goarch: ppc64
     env:
       CGO_ENABLED: 0
       GOOS: ${{ matrix.goos }}

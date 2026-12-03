@@ -1,107 +1,94 @@
-# go-ping
+# go-net
 
-[![CI](https://github.com/dmartsapp/go-ping/actions/workflows/ci.yaml/badge.svg)](https://github.com/dmartsapp/go-ping/actions/workflows/ci.yaml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/dmartsapp/go-ping/v2.svg)](https://pkg.go.dev/github.com/dmartsapp/go-ping/v2)
+[![CI](https://github.com/dmartsapp/go-net/actions/workflows/ci.yaml/badge.svg)](https://github.com/dmartsapp/go-net/actions/workflows/ci.yaml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/dmartsapp/go-net/v3.svg)](https://pkg.go.dev/github.com/dmartsapp/go-net/v3)
 
-A small Go library for sending ICMP echo ("ping") requests, over **IPv4 and IPv6**, without shelling out to the system `ping` binary. It's the ICMP engine behind [shint](https://github.com/dmartsapp/shint)'s `ping` command.
+Low-level networking for Go, without root wherever the system allows it. It is the library behind [shint](https://github.com/dmartsapp/shint).
+
+This repository was **go-ping**. Its first package is still `ping`. More of shint's networking code is moving here: interfaces and routes, Wake-on-LAN, TCP and UDP checks, sockets, and sending from a chosen interface. Every package returns typed results, never prints, and can be stopped through a `context.Context`.
 
 ## Install
 
 ```bash
-go get github.com/dmartsapp/go-ping/v2@latest
+go get github.com/dmartsapp/go-net/v3@latest
 ```
 
-The module path carries the `/v2` suffix per Go's semantic import versioning rules for a v2+ module - import it as `github.com/dmartsapp/go-ping/v2/netutils`. Requires Go 1.27.1 or newer (see `go.mod`).
+Requires Go 1.27.1 or newer. v3.0.0 is not tagged yet: it comes out with shint v4.6.0.
 
-## Quick start
+## ping
 
 ```go
-import "github.com/dmartsapp/go-ping/v2/netutils"
+import "github.com/dmartsapp/go-net/v3/ping"
 
-pinger, err := netutils.NewPinger("google.com") // resolves both A and AAAA by default
+addrs, err := ping.Resolve(ctx, "example.com", "ip") // "ip4" or "ip6" for one family
 if err != nil {
-    log.Fatal(err)
+	return err
 }
-
-pinger.
-    SetPingCount(4).
-    SetPayloadSizeInBytes(16).
-    SetPingDelayInMS(500).
-    SetParallelPing(true)
-
-if err := pinger.PingAll(); err != nil {
-    log.Fatal(err)
+p := &ping.Pinger{
+	Count:   4,
+	Timeout: 2 * time.Second,
+	Size:    56,
+	OnReply: func(r ping.Reply) { fmt.Println(r) },
 }
-
-pinger.MeasureStats()
-fmt.Println(pinger.Stats) // JSON: loss, min/max/avg/stddev in ms, per-packet detail
+replies, err := p.Run(ctx, addrs...) // ends early, with what finished, when ctx does
+fmt.Println(ping.Summarize(replies))
 ```
 
-Each resolved address is pinged with the ICMP protocol matching its own family - a dual-stack hostname (both A and AAAA records) is pinged over **both** IPv4 and IPv6 in the same run. Restrict that with `SetNetwork`:
+Pinging 1.1.1.1 three times prints:
 
-```go
-pinger.SetNetwork("ip4") // or "ip6"; "ip" (both) is the default
+```text
+1.1.1.1 seq=1 bytes=56 ttl=57 time=14.040ms
+1.1.1.1 seq=2 bytes=56 ttl=57 time=15.531ms
+1.1.1.1 seq=3 bytes=56 ttl=57 time=15.534ms
+3 sent, 3 received, 0% loss, rtt min/avg/max/stddev 14.040/15.035/15.534/0.704 ms
 ```
 
-Stream human-readable progress while pinging runs:
+- **The lookup is its own step.** Give `Resolve` a context with a deadline to limit the lookup. Or pass `Run` addresses you found yourself.
+- **`Run` can be stopped.** When its context ends (Ctrl+C, a deadline), `Run` returns at once with every request that had finished, so statistics can still be printed.
+- **Requests go out on time,** one round every `Interval` to every address, whether or not earlier requests were answered, as `ping(8)` does. `Jitter` adds a random wait to each interval.
+- **Times are measured to the nanosecond** (`time.Duration`), so a loopback ping shows `0.193ms`, not `0ms`.
+- **`HopLimit`** sets the TTL / hop limit of the requests, and **`Source`** picks the local address to send from for each destination.
+- [`examples/ping`](examples/ping/main.go) is a small `ping(8)` built on the package: `go run ./examples/ping -c 4 example.com`.
 
-```go
-go func() {
-    for line := range pinger.StreamLog() {
-        fmt.Println(line)
-    }
-}()
-pinger.PingAll()
-```
+### What a request ends with
 
-## API
+Every request ends as one `Reply`. Its `Err` says how:
 
-`NewPinger(destination string) (*Pinger, error)` resolves `destination` (DNS name or IP literal) and returns a `*Pinger` configured with sensible defaults, ready to run.
+| `Reply.Err` | Meaning |
+|---|---|
+| `nil` | An echo reply came back. `RTT`, `TTL` and `From` are set. |
+| `ping.ErrNoReply` | Nothing came back within `Timeout`. |
+| `*ping.ICMPError` | A router or the destination answered with an ICMP error: destination unreachable, time exceeded (out of hops), packet too big (with the `MTU`). `From` says who; `RTT` is the time to that answer. |
+| `*ping.SocketError` | No ICMP socket could be opened for the address family (see below). `errors.Is` finds the system error in it. |
+| anything else | The error `Source` returned, or the error sending failed with. |
 
-| Setter | Default | Meaning |
-|---|---|---|
-| `SetNetwork(string)` | `"ip"` | `"ip"` (both v4 and v6), `"ip4"`, or `"ip6"` - passed straight through to the same resolver `net.Resolver.LookupIP` itself uses |
-| `SetPingCount(int)` | `4` | Number of echo requests per destination; negative values are made positive, values above 1000 are clamped to 1000 |
-| `SetParallelPing(bool)` | `false` (sequential) | Send all destinations' requests for an iteration concurrently instead of one at a time |
-| `SetPayloadSizeInBytes(int)` | `4` | Echo payload size, clamped to the largest size that fits an unfragmented default-MTU packet |
-| `SetPingDelayInMS(int)` | `1000` | Delay between iterations (not applied after the last one) |
-| `SetRandomizedPingDelay(bool)` | `false` | Randomize that delay (0-10s) instead of using a fixed value |
-| `SetReplyTimeoutInMS(int)` | `1000` | How long a single echo request waits for its reply before being counted as lost |
-| `SetResolveTimeout(int)` | `5000` | DNS resolution timeout in milliseconds |
+### Systems and privileges
 
-`PingAll() error` sends every configured request and blocks until all replies/timeouts are collected into `Stats.Packets`. `MeasureStats() *Stats` then computes min/max/avg/stddev round-trip time over the successful packets.
+| System | Socket | Normal user | Reply TTL | ICMP errors | Tested |
+|---|---|---|---|---|---|
+| Linux, Android | ICMP datagram socket | yes, for the groups in `net.ipv4.ping_group_range` (most distributions allow all) | yes | yes (read from the socket's error queue) | Debian 13 (Linux 6.12) |
+| macOS, iOS | ICMP datagram socket | yes | yes | yes | macOS 27 |
+| Windows | raw socket | yes: it needs no administrator there | no | where the system delivers them | not yet with v3 (v2 ran on Windows 10) |
+| FreeBSD, NetBSD, OpenBSD, DragonFly, Solaris, illumos, AIX | raw socket | **no**: they have no unprivileged ICMP socket, so only root can ping, as with their own `ping(8)` | yes | yes | not yet with v3 |
 
-## Privileges
+When the datagram socket is refused, `Run` tries a raw socket. That works for a process that has the privilege (root, or `CAP_NET_RAW` on Linux). `Run` never asks for privileges. `Pinger.Raw` skips the datagram socket.
 
-Ping uses unprivileged ICMP datagram sockets by default on every platform except Windows:
+## Coming from go-ping v2
 
-- **macOS / BSD:** works for a regular user out of the box.
-- **Linux:** gated by the `net.ipv4.ping_group_range` / `net.ipv6.ping_group_range` sysctls. Most desktop distributions ship these open to all users; a hardened or minimal distro may restrict them to root - widen the range if `PingAll` reports every packet lost with a permission error: `sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"` (and the `net.ipv6.` equivalent for IPv6).
-- **Windows:** always uses a raw ICMP socket, which requires Administrator.
+go-ping v2 is still at `github.com/dmartsapp/go-ping/v2` (tags `v2.0.x`), and keeps working through GitHub's redirect to this repository. To move to `ping`:
 
-An environment with IPv6 disabled entirely (common in some minimal containers) will simply fail to resolve or ping `AAAA`/`ip6` destinations with a clear error - IPv4 pinging is unaffected.
+| go-ping v2 (`netutils`) | go-net v3 (`ping`) |
+|---|---|
+| `NewPinger(host)`, which looked the name up inside, with a fixed 5 s limit | `Resolve(ctx, host, network)`, then `Run(ctx, addrs...)` |
+| `SetResolveTimeout`, `SetNetwork` (too late to take effect) | the context and network given to `Resolve` |
+| `SetPingCount`, `SetReplyTimeoutInMS`, `SetPingDelayInMS`, `SetRandomizedPingDelay` | `Count`, `Timeout`, `Interval`, `Jitter` |
+| `SetPayloadSizeInBytes` (clamped to 1448) | `Size` (up to `MaxSize`; `Run` refuses more) |
+| `SetParallelPing` | gone: every round goes to every address at once |
+| `PingAll()`, which could not be stopped | `Run(ctx, addrs...)` |
+| `StreamLog()` (text lines) | `OnReply` (a `Reply` per request) |
+| `MeasureStats()`, `Stats` | `Summarize(replies)`, `Stats` |
+| `ICMPPacket` (millisecond Unix times, `ErrorEncountered` + `ErrorStr`) | `Reply` (`Sent` time, `RTT` duration, typed `Err`) |
 
-## Changelog
+## Versions
 
-### v2.0.1
-
-- **Fixed a reply to one ping being accepted as the reply to another.** A request matched a reply on its sequence number alone, and every request's ICMP identifier was `seq & 0xffff` - the same number for the first request of every ping. On macOS, and on raw sockets (Windows, privileged Linux), every ICMP socket is handed every echo reply the host receives, so while one ping was getting replies a ping to an address that never answers could succeed with the other's reply. It also happened inside one `PingAll`: with two destinations pinged in parallel, the dead one could adopt the live one's reply. Every echo request now carries its own identifier (counted up from a random start, so it is also different between processes) and a reply is accepted only if it carries the identifier that request sent. On Linux's unprivileged ICMP sockets the kernel replaces the identifier with the socket's port and already delivers a socket only its own replies, so nothing is compared there. No API change.
-
-### v2.0.0
-
-- **Added IPv6 support.** `Pinger.Destination` can now hold a mix of IPv4 and IPv6 addresses (from a dual-stack resolution, or set manually), and each is pinged with the ICMP protocol matching its own family. `NewPinger` resolves both families by default (`SetNetwork` to restrict to one).
-- Fixed a data race in `PingAll` (two goroutines wrote the same `error` variable with no synchronization).
-- Fixed `SetPayloadSizeInBytes` using `size % max` to clamp: requesting exactly `max` (or a multiple of it) silently produced an *empty* payload instead of a full one. Now clamps properly.
-- Fixed sequence-number matching: replies were matched by re-marshaling the reply body and reading its 4th byte, i.e. only the **low byte** of the 16-bit sequence number - pings past #255 could be attributed to the wrong request. Now matches on the actual decoded `Echo.Seq`.
-- Fixed `MeasureStats` dividing by a zero success count (all packets lost, or a resolve timeout) and silently producing `NaN`/`Inf` in the JSON output; it now leaves every derived field at zero instead.
-- Fixed `Stats.MarshalJSON`: `ResolveTime`/`TotalTime` are `time.Duration` (nanoseconds) and marshaled as such by default, under field names (`resolve_time_ms`, `total_time_taken_ms`) that promised milliseconds. Added a custom `MarshalJSON` so the wire format matches the field names.
-- Renamed the misleadingly-named `TTL` field/`SetTTL` method to `ReplyTimeoutMS`/`SetReplyTimeoutInMS`: despite the name, this was never the IP-level hop limit, only a per-echo reply wait time.
-- Removed a redundant per-packet delay inside the send path that doubled up with the intentional between-iterations delay, and removed dead platform-stub files (`unix.go`/`windows.go`) that were never called.
-- Upgraded to Go 1.27.1 and the latest `golang.org/x/net`/`golang.org/x/sys`.
-- Added a real test suite (unit tests plus loopback IPv4/IPv6 integration tests) and this README - there was previously no documentation and no tests at all.
-
-This is a breaking change from v1.x (field/method rename, `Payload` is now `[]byte` instead of `string`), hence the major version bump.
-
-## License
-
-MIT - see [LICENSE](LICENSE).
+The module path is `github.com/dmartsapp/go-net/v3`. The repository keeps go-ping's tags, up to v2.0.1, so the new name carries on at v3. Go needs the `/v3` at the end of the path for that.
