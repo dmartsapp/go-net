@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -213,7 +214,9 @@ func TestSkipsServersThatDoNotAnswer(t *testing.T) {
 	if err != nil || a.Server != live.addr || len(a.Skipped) != 1 || a.Skipped[0].Server != dead {
 		t.Fatalf("answer %+v, err %v", a, err)
 	}
-	if s := a.Skipped[0].String(); !strings.HasPrefix(s, dead.String()+" (") || !strings.Contains(s, "refused") {
+	// Windows does not report the ICMP "port unreachable" on UDP sockets (Go
+	// turns that off), so a dead server there is a timeout, not a refusal.
+	if s := a.Skipped[0].String(); !strings.HasPrefix(s, dead.String()+" (") || !strings.Contains(s, "refused") && runtime.GOOS != "windows" {
 		t.Errorf("skipped server shown as %q", s)
 	}
 
