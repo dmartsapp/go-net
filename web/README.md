@@ -35,6 +35,7 @@ The request is set by `Method`, `Header` (a `User-Agent` there replaces `Default
 Runs work as in go-net's other modules:
 - Requests start on time, over connections the run keeps open between them.
 - `MaxInFlight` caps how many are under way at once.
+- `FromEnd` makes them one at a time instead, each starting `Interval` after the previous one finished.
 - Ctrl+C returns the requests that had finished.
 - `Network` keeps to IPv4 or IPv6, and `Source` picks the address to connect from (go-net/iface gives one from an interface).
 

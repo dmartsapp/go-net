@@ -54,5 +54,6 @@ An attempt that fails says how:
 
 - **`Result.State()`** says what an attempt found, in nmap's terms: **open** (something listens), **closed** (the host refused: it is up and nothing listens), **filtered** (nothing came back in time: a firewall drops it, or the host is down), **unreachable** (there is no way to the host), **failed** (anything else).
 - **Attempts start on time,** whether or not earlier ones have finished; `MaxInFlight` caps how many wait at once. `Jitter` adds a random wait to each interval.
+- **`FromEnd`: one at a time.** Each attempt starts `Interval` after the previous one finished, and none overlap.
 - **`Run` can be stopped.** When its context ends, it returns at once with the attempts that had finished; the ones it cut off are left out, as they neither succeeded nor failed.
 - **`Source`** picks the local address to connect from for each destination (go-net/iface gives one from an interface).

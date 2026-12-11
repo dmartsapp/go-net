@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -163,6 +164,43 @@ func TestStateNames(t *testing.T) {
 	for s, want := range map[State]string{Open: "open", Closed: "closed", OpenFiltered: "open|filtered", Failed: "failed"} {
 		if s.String() != want {
 			t.Errorf("%d = %q", s, s.String())
+		}
+	}
+}
+
+// TestRunFromEnd checks that with FromEnd a run makes one probe at a time and
+// waits Interval after each one ends: every probe here takes 60ms (its
+// Source sleeps), and Interval is shorter than that, so starts timed from
+// start to start would overlap.
+func TestRunFromEnd(t *testing.T) {
+	open, closed := server(t, echo), closedPort(t)
+	const slow, interval = 60 * time.Millisecond, 20 * time.Millisecond
+	var mu sync.Mutex
+	var calls []time.Time
+	var inFlight, most int
+	source := func(netip.Addr) (netip.Addr, error) {
+		mu.Lock()
+		calls = append(calls, time.Now())
+		inFlight++
+		most = max(most, inFlight)
+		mu.Unlock()
+		time.Sleep(slow)
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		return netip.Addr{}, nil
+	}
+	p := &Prober{Count: 2, Interval: interval, FromEnd: true, Timeout: time.Second, Source: source}
+	results, err := p.Run(context.Background(), open, closed)
+	if err != nil || len(results) != 4 {
+		t.Fatalf("Run = %d results, %v", len(results), err)
+	}
+	if most != 1 {
+		t.Errorf("%d probes at once, want 1", most)
+	}
+	for i := 1; i < len(calls); i++ {
+		if gap := calls[i].Sub(calls[i-1]); gap < slow+interval {
+			t.Errorf("probe %d started %v after the one before, want at least %v (its time plus Interval)", i+1, gap, slow+interval)
 		}
 	}
 }

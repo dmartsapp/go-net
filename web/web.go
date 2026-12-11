@@ -104,6 +104,13 @@ type Checker struct {
 	// DefaultInterval; negative means no wait.
 	Interval time.Duration
 
+	// FromEnd measures Interval from the end of one request to the start of the
+	// next instead of from start to start: Run makes one request at a time,
+	// waits for it to finish, then waits Interval (and Jitter) before the
+	// next. MaxInFlight does not apply. False: requests start on time and may
+	// overlap.
+	FromEnd bool
+
 	// Jitter adds a random wait of up to this much to every interval.
 	Jitter time.Duration
 
@@ -477,7 +484,8 @@ func (c *countConn) CloseWrite() error {
 
 // Run makes Count requests to each URL, and returns every request's Result in
 // the order they finished. Requests go round the URLs in turn, one starting
-// every Interval, the first at once, over connections the run keeps open
+// every Interval, the first at once (with FromEnd, one at a time, each starting
+// Interval after the previous one finished), over connections the run keeps open
 // between them (Hop.Reused says when one was reused).
 //
 // When ctx ends first, Run stops starting requests, abandons the ones under
@@ -567,11 +575,17 @@ func (c *Checker) Run(ctx context.Context, urls ...*url.URL) ([]Result, error) {
 				cut := r.Err != nil && reqCtx.Err() != nil && (errors.Is(r.Err, context.Canceled) || errors.Is(r.Err, context.DeadlineExceeded))
 				finished <- outcome{r, cut}
 			}(u, seq)
-			wait := max(interval, 0)
-			if c.Jitter > 0 {
-				wait += rand.N(c.Jitter)
+			if c.FromEnd { // one at a time: the wait starts when this one ends
+				select {
+				case <-ctx.Done():
+					return stop()
+				case o := <-finished:
+					collect(o)
+				}
+				next = time.Now().Add(c.wait(interval))
+				continue
 			}
-			if next = next.Add(wait); next.Before(time.Now()) {
+			if next = next.Add(c.wait(interval)); next.Before(time.Now()) {
 				next = time.Now()
 			}
 		}
@@ -617,4 +631,14 @@ func ParseURL(s string) (*url.URL, error) {
 		return nil, fmt.Errorf("invalid URL %q: it has no host", s)
 	}
 	return u, nil
+}
+
+// wait is the time from one request to the next: interval (none when
+// negative) and a random part of up to Jitter.
+func (c *Checker) wait(interval time.Duration) time.Duration {
+	d := max(interval, 0)
+	if c.Jitter > 0 {
+		d += rand.N(c.Jitter)
+	}
+	return d
 }

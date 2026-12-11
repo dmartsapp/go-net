@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -322,5 +323,43 @@ func TestReusedHopHasNoDialTimes(t *testing.T) {
 	a.hops[0].reused = false
 	if h := a.hopTimes()[0]; h.DNS != 3 || h.Connect != 4 || h.TLS != 11 {
 		t.Errorf("a new connection: %+v", h)
+	}
+}
+
+// TestRunFromEnd checks that with FromEnd a run makes one request at a time and
+// waits Interval after each one ends: every request here takes 60ms (its
+// Source sleeps), and Interval is shorter than that, so starts timed from
+// start to start would overlap.
+func TestRunFromEnd(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	defer srv.Close()
+	const slow, interval = 60 * time.Millisecond, 20 * time.Millisecond
+	var mu sync.Mutex
+	var calls []time.Time
+	var inFlight, most int
+	source := func(netip.Addr) (netip.Addr, error) {
+		mu.Lock()
+		calls = append(calls, time.Now())
+		inFlight++
+		most = max(most, inFlight)
+		mu.Unlock()
+		time.Sleep(slow)
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		return netip.Addr{}, nil
+	}
+	c := &Checker{Count: 2, Interval: interval, FromEnd: true, Source: source}
+	results, err := c.Run(context.Background(), mustURL(t, srv.URL+"/a"), mustURL(t, srv.URL+"/b"))
+	if err != nil || len(results) != 4 {
+		t.Fatalf("Run = %d results, %v", len(results), err)
+	}
+	if most != 1 {
+		t.Errorf("%d requests at once, want 1", most)
+	}
+	for i := 1; i < len(calls); i++ {
+		if gap := calls[i].Sub(calls[i-1]); gap < slow+interval {
+			t.Errorf("request %d started %v after the one before, want at least %v (its time plus Interval)", i+1, gap, slow+interval)
+		}
 	}
 }

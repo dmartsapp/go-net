@@ -60,6 +60,13 @@ type Prober struct {
 	// Zero means DefaultInterval; negative means no wait.
 	Interval time.Duration
 
+	// FromEnd measures Interval from the end of one probe to the start of the
+	// next instead of from start to start: Run makes one probe at a time,
+	// waits for it to finish, then waits Interval (and Jitter) before the
+	// next. MaxInFlight does not apply. False: probes start on time and may
+	// overlap.
+	FromEnd bool
+
 	// Jitter adds a random wait of up to this much to every interval.
 	Jitter time.Duration
 
@@ -221,7 +228,8 @@ func (p *Prober) probe(ctx context.Context, dst netip.AddrPort, payload []byte) 
 // Run sends Count probes to each destination, and returns every probe's Result
 // in the order they finished. Probes go round the destinations in turn (the
 // first to each, then the second to each, ...), one starting every Interval,
-// the first at once.
+// the first at once (with FromEnd, one at a time, each starting Interval after
+// the previous one finished).
 //
 // When ctx ends first, Run stops sending, abandons the probes still waiting,
 // and returns at once with those that had finished and ctx's error; the
@@ -312,11 +320,17 @@ func (p *Prober) Run(ctx context.Context, dsts ...netip.AddrPort) ([]Result, err
 				cut := r.State == Failed && probeCtx.Err() != nil
 				finished <- outcome{r, cut}
 			}(dst, seq)
-			wait := max(interval, 0)
-			if p.Jitter > 0 {
-				wait += rand.N(p.Jitter)
+			if p.FromEnd { // one at a time: the wait starts when this one ends
+				select {
+				case <-ctx.Done():
+					return stop()
+				case o := <-finished:
+					collect(o)
+				}
+				next = time.Now().Add(p.wait(interval))
+				continue
 			}
-			if next = next.Add(wait); next.Before(time.Now()) {
+			if next = next.Add(p.wait(interval)); next.Before(time.Now()) {
 				next = time.Now()
 			}
 		}
@@ -350,4 +364,14 @@ func distinct(dsts []netip.AddrPort) ([]netip.AddrPort, error) {
 		}
 	}
 	return out, nil
+}
+
+// wait is the time from one probe to the next: interval (none when negative)
+// and a random part of up to Jitter.
+func (p *Prober) wait(interval time.Duration) time.Duration {
+	d := max(interval, 0)
+	if p.Jitter > 0 {
+		d += rand.N(p.Jitter)
+	}
+	return d
 }

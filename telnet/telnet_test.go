@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -235,5 +236,42 @@ func TestSummarize(t *testing.T) {
 	}
 	if got := Summarize(nil).String(); got != "0 attempts, 0 open, 0 failed" {
 		t.Errorf("empty: %q", got)
+	}
+}
+
+// TestRunFromEnd checks that with FromEnd a run makes one attempt at a time and
+// waits Interval after each one ends: every attempt here takes 60ms (its
+// Source sleeps), and Interval is shorter than that, so starts timed from
+// start to start would overlap.
+func TestRunFromEnd(t *testing.T) {
+	open := listen(t, "tcp4", "127.0.0.1:0")
+	const slow, interval = 60 * time.Millisecond, 20 * time.Millisecond
+	var mu sync.Mutex
+	var calls []time.Time
+	var inFlight, most int
+	source := func(netip.Addr) (netip.Addr, error) {
+		mu.Lock()
+		calls = append(calls, time.Now())
+		inFlight++
+		most = max(most, inFlight)
+		mu.Unlock()
+		time.Sleep(slow)
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		return netip.Addr{}, nil
+	}
+	c := &Checker{Count: 2, Interval: interval, FromEnd: true, Timeout: 2 * time.Second, Source: source}
+	results, err := c.Run(context.Background(), open, open, closedPort(t))
+	if err != nil || len(results) != 4 {
+		t.Fatalf("Run = %d results, %v", len(results), err)
+	}
+	if most != 1 {
+		t.Errorf("%d attempts at once, want 1", most)
+	}
+	for i := 1; i < len(calls); i++ {
+		if gap := calls[i].Sub(calls[i-1]); gap < slow+interval {
+			t.Errorf("attempt %d started %v after the one before, want at least %v (its time plus Interval)", i+1, gap, slow+interval)
+		}
 	}
 }

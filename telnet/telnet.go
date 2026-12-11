@@ -45,6 +45,13 @@ type Checker struct {
 	// Zero means DefaultInterval; negative means no wait.
 	Interval time.Duration
 
+	// FromEnd measures Interval from the end of one attempt to the start of the
+	// next instead of from start to start: Run makes one attempt at a time,
+	// waits for it to finish, then waits Interval (and Jitter) before the
+	// next. MaxInFlight does not apply. False: attempts start on time and may
+	// overlap.
+	FromEnd bool
+
 	// Jitter adds a random wait of up to this much to every interval, so that
 	// attempts do not arrive on a regular beat.
 	Jitter time.Duration
@@ -127,7 +134,8 @@ func (c *Checker) Check(ctx context.Context, dst netip.AddrPort) Result {
 // Run makes Count attempts to each destination, and returns every attempt's
 // Result in the order they finished. Attempts go round the destinations in
 // turn (the first attempt to each, then the second to each, ...), one starting
-// every Interval, the first at once.
+// every Interval, the first at once (with FromEnd, one at a time, each
+// starting Interval after the previous one finished).
 //
 // When ctx ends first, Run stops starting attempts, abandons the ones still
 // waiting, and returns at once with those that had finished and ctx's error;
@@ -215,6 +223,16 @@ func (c *Checker) Run(ctx context.Context, dsts ...netip.AddrPort) ([]Result, er
 				cut := attemptCtx.Err() != nil && (errors.Is(r.Err, context.Canceled) || errors.Is(r.Err, context.DeadlineExceeded))
 				finished <- outcome{r, cut}
 			}(dst, seq)
+			if c.FromEnd { // one at a time: the wait starts when this one ends
+				select {
+				case <-ctx.Done():
+					return stop()
+				case o := <-finished:
+					collect(o)
+				}
+				next = time.Now().Add(c.wait(interval))
+				continue
+			}
 			if next = next.Add(c.wait(interval)); next.Before(time.Now()) {
 				next = time.Now() // fell behind (a slow OnResult): carry on from now, no burst
 			}

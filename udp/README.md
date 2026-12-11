@@ -30,4 +30,4 @@ UDP has no handshake, so a probe tells three things apart, as a UDP port scanner
 
 A probe that could not be made at all is **failed**, with `Result.Err` saying why.
 
-Runs work as in go-net's other modules: probes start on time, `MaxInFlight` caps how many wait at once, Ctrl+C returns what finished, and `Source` picks the address to send from (go-net/iface gives one from an interface). `ParseHex` reads a payload written as hex digits, spaces and colons allowed.
+Runs work as in go-net's other modules: probes start on time (or, with `FromEnd`, one at a time, each `Interval` after the previous one finished), `MaxInFlight` caps how many wait at once, Ctrl+C returns what finished, and `Source` picks the address to send from (go-net/iface gives one from an interface). `ParseHex` reads a payload written as hex digits, spaces and colons allowed.
