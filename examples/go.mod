@@ -6,7 +6,7 @@ require (
 	github.com/dmartsapp/go-net/addr v0.3.1
 	github.com/dmartsapp/go-net/ca v0.0.0
 	github.com/dmartsapp/go-net/dns v0.0.0
-	github.com/dmartsapp/go-net/iface v0.3.1
+	github.com/dmartsapp/go-net/iface v0.3.2
 	github.com/dmartsapp/go-net/ipvs v0.0.0-00010101000000-000000000000
 	github.com/dmartsapp/go-net/neigh v0.0.0-00010101000000-000000000000
 	github.com/dmartsapp/go-net/netlink v0.3.0
