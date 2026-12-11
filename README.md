@@ -1,6 +1,9 @@
 # go-net
 
 [![CI](https://github.com/dmartsapp/go-net/actions/workflows/ci.yaml/badge.svg)](https://github.com/dmartsapp/go-net/actions/workflows/ci.yaml)
+[![Docs](https://img.shields.io/badge/docs-dmartsapp.github.io%2Fgo--net-blue)](https://dmartsapp.github.io/go-net/)
+
+**Documentation: [dmartsapp.github.io/go-net](https://dmartsapp.github.io/go-net/)**: every module's API, with a working example for each function, type and method.
 
 Networking for Go programs: checks that work without root wherever the system allows it, and, on Linux, the kernel plumbing a load balancer is built from (interfaces, tunnels, addresses with leases, routes, neighbours, IPVS); and what a cluster of services needs between its machines (Raft consensus, a certificate authority). They are what [shint](https://github.com/dmartsapp/shint)'s commands and [theLB](https://github.com/dmartsapp/thelb)'s data plane run underneath.
 
@@ -169,4 +172,4 @@ This repository was **go-ping**. go-ping v2 is still at `github.com/dmartsapp/go
 
 ## Working on it
 
-`make check` builds, vets, tests (with the race detector) and lints every module, each on its own. On Linux, `make test-root` runs the tests that change the network, each in a network namespace of its own (sudo, and the `ip_vs` module for IPVS), and `make examples-linux` runs every example command the same way. `go.work` ties the modules together for an editor opened at the root. CI and the Makefile set `GOWORK=off`, so each module is tested as the people who use it get it.
+`make check` builds, vets, tests (with the race detector) and lints every module, each on its own. On Linux, `make test-root` runs the tests that change the network, each in a network namespace of its own (sudo, and the `ip_vs` module for IPVS), and `make examples-linux` runs every example command the same way. `make docs` builds the documentation site into `_site` from the doc comments and the `Example` functions in each module's `example_test.go`; it fails if an exported name has none, and so does `go test` in [docsite](docsite). `go.work` ties the modules together for an editor opened at the root. CI and the Makefile set `GOWORK=off`, so each module is tested as the people who use it get it.

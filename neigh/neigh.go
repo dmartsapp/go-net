@@ -24,9 +24,9 @@
 //		fmt.Println(n.Addr, n.MAC, n.Interface, n.State)
 //	}
 //
-//	// Before taking 192.0.2.10 on eth0: does anyone have it?
-//	ifc, _ := net.InterfaceByName("eth0")
-//	mac, taken, err := neigh.ProbeAsRoot(ifc.Index, ifc.HardwareAddr, netip.Addr{}, netip.MustParseAddr("192.0.2.10"), time.Second)
+//	// Before taking 192.0.2.10: does anyone have it? (The interface, its
+//	// MAC and the source are worked out; On, MAC and Source override them.)
+//	mac, taken, err := neigh.ProbeAsRoot(netip.MustParseAddr("192.0.2.10"), time.Second)
 package neigh
 
 import (

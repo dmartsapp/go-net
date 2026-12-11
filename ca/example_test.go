@@ -1,0 +1,580 @@
+package ca_test
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/dmartsapp/go-net/ca"
+)
+
+// A root, an intermediate under it, a server certificate from the
+// intermediate - and a TLS connection that trusts only the root.
+func Example() {
+	root, err := ca.NewRoot("example root CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	issuing, err := root.NewIntermediate("example issuing CA", ca.Permit("example.test", "127.0.0.0/8"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	server, err := issuing.Issue("api.example.test", ca.Also("127.0.0.1"))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, "hello over TLS")
+	}))
+	srv.TLS = server.ServerTLS()
+	srv.StartTLS()
+	defer srv.Close()
+
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: root.Pool()}}}
+	resp, err := client.Get(srv.URL)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	fmt.Println(string(body))
+	// Output: hello over TLS
+}
+
+func ExampleNewRoot() {
+	root, err := ca.NewRoot("dmarts root CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	alg, _ := ca.AlgorithmOf(root.Cert.PublicKey)
+	fmt.Println(root.Cert.Subject.CommonName, root.Cert.IsCA, alg, root.Cert.MaxPathLen)
+	// Output: dmarts root CA true ECDSA P-384 1
+}
+
+func ExampleAuthority() {
+	root, err := ca.NewRoot("example root CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	issuing, err := root.NewIntermediate("example issuing CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(issuing.Cert.Subject.CommonName, "issued by", issuing.Cert.Issuer.CommonName)
+	fmt.Println(len(issuing.Chain), issuing.Root().Subject.CommonName)
+	// Output:
+	// example issuing CA issued by example root CA
+	// 1 example root CA
+}
+
+func ExampleAuthority_NewIntermediate() {
+	root, err := ca.NewRoot("example root CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	// Only for names under example.test, ML-DSA-65 (post-quantum), two years.
+	issuing, err := root.NewIntermediate("example issuing CA",
+		ca.Permit("example.test"), ca.Key(ca.MLDSA65), ca.Valid(2*365*24*time.Hour))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(issuing.Cert.PermittedDNSDomains, issuing.Cert.MaxPathLen)
+	// Output: [example.test] 0
+}
+
+func ExampleAuthority_Issue() {
+	root, err := ca.NewRoot("example root CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	c, err := root.Issue("db.example.test", ca.Also("10.0.0.5", "db"), ca.ServerOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(c.Leaf.Subject.CommonName, c.Leaf.DNSNames, c.Leaf.IPAddresses)
+	fmt.Println(c.Leaf.ExtKeyUsage[0] == x509.ExtKeyUsageServerAuth, len(c.Leaf.ExtKeyUsage))
+	// Output:
+	// db.example.test [db.example.test db] [10.0.0.5]
+	// true 1
+}
+
+func ExampleAuthority_Sign() {
+	root, err := ca.NewRoot("example root CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	// On the machine the certificate is for: a key that never leaves it, and a request.
+	key, err := ca.NewKey()
+	if err != nil {
+		log.Fatal(err)
+	}
+	csr, err := ca.NewRequest(key, "web.example.test")
+	if err != nil {
+		log.Fatal(err)
+	}
+	// At the CA: checked, then signed. The CA decides validity and usage.
+	c, err := root.Sign(csr, ca.Valid(30*24*time.Hour))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(c.Leaf.Subject.CommonName, c.Key == nil)
+	// Output: web.example.test true
+}
+
+func ExampleAuthority_Check() {
+	root, err := ca.NewRoot("example root CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	issuing, err := root.NewIntermediate("example issuing CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	c, err := issuing.Issue("api.example.test")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(root.Check(c.Leaf, issuing.Cert)) // the intermediate in between
+	if err := issuing.Revoke(c.Leaf.SerialNumber); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(errors.Is(issuing.Check(c.Leaf), ca.ErrRevoked))
+	// Output:
+	// <nil>
+	// true
+}
+
+func ExampleAuthority_Revoke() {
+	root, err := ca.NewRoot("example root CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	c, err := root.Issue("laptop-17.example.test", ca.ClientOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	// The laptop was lost: revoked from now; the next CRL lists it.
+	if err := root.Revoke(c.Leaf.SerialNumber); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(root.IsRevoked(c.Leaf.SerialNumber))
+	// Output: true
+}
+
+func ExampleAuthority_IsRevoked() {
+	root, err := ca.NewRoot("example root CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	a, _ := root.Issue("a.example.test")
+	b, _ := root.Issue("b.example.test")
+	_ = root.Revoke(a.Leaf.SerialNumber)
+	fmt.Println(root.IsRevoked(a.Leaf.SerialNumber), root.IsRevoked(b.Leaf.SerialNumber))
+	// Output: true false
+}
+
+func ExampleAuthority_CRL() {
+	root, err := ca.NewRoot("example root CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	c, _ := root.Issue("old.example.test")
+	_ = root.Revoke(c.Leaf.SerialNumber)
+	pemCRL, err := root.CRL(ca.Valid(24 * time.Hour)) // publish it; make the next one before a day passes
+	if err != nil {
+		log.Fatal(err)
+	}
+	block, _ := pem.Decode(pemCRL)
+	crl, err := x509.ParseRevocationList(block.Bytes)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(len(crl.RevokedCertificateEntries), crl.CheckSignatureFrom(root.Cert))
+	// Output: 1 <nil>
+}
+
+func ExampleAuthority_PEM() {
+	root, err := ca.NewRoot("example root CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	issuing, _ := root.NewIntermediate("example issuing CA")
+	cert, key, err := issuing.PEM()
+	if err != nil {
+		log.Fatal(err)
+	}
+	certs, _ := ca.ParseCerts(cert) // the intermediate, then the root
+	_, err = ca.ParseKey(key)
+	fmt.Println(len(certs), err)
+	// Output: 2 <nil>
+}
+
+func ExampleAuthority_Pool() {
+	root, err := ca.NewRoot("example root CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	c, _ := root.Issue("api.example.test")
+	_, err = c.Leaf.Verify(x509.VerifyOptions{Roots: root.Pool(), DNSName: "api.example.test"})
+	fmt.Println(err)
+	// Output: <nil>
+}
+
+func ExampleAuthority_Root() {
+	// Two levels of intermediates: the root must allow them.
+	root, err := ca.NewRoot("example root CA", ca.MaxPathLen(2))
+	if err != nil {
+		log.Fatal(err)
+	}
+	mid, err := root.NewIntermediate("example issuing CA", ca.MaxPathLen(1))
+	if err != nil {
+		log.Fatal(err)
+	}
+	low, err := mid.NewIntermediate("example team CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(low.Root().Subject.CommonName, root.Root() == root.Cert)
+	// Output: example root CA true
+}
+
+func ExampleAuthority_Save() {
+	root, err := ca.NewRoot("example root CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	dir, err := os.MkdirTemp("", "pki")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if err := root.Save(dir); err != nil { // ca.crt, ca.key (0600)
+		log.Fatal(err)
+	}
+	again, err := ca.Load(dir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(again.Cert.Equal(root.Cert))
+	// Output: true
+}
+
+func ExampleLoad() {
+	// A CA kept on disk - by Save, or openssl's: ca.crt and ca.key.
+	issuing, err := ca.Load("/etc/pki/issuing")
+	if err != nil {
+		log.Fatal(err)
+	}
+	c, err := issuing.Issue("api.example.test")
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := c.Save("/etc/pki/certs", "api"); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func ExampleCert() {
+	root, _ := ca.NewRoot("example root CA")
+	issuing, _ := root.NewIntermediate("example issuing CA")
+	c, err := issuing.Issue("api.example.test")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(c.Leaf.Subject.CommonName, len(c.Chain), c.Key != nil)
+	// Output: api.example.test 2 true
+}
+
+func ExampleCert_ServerTLS() {
+	root, _ := ca.NewRoot("example root CA")
+	c, err := root.Issue("api.example.test", ca.ServerOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv := &http.Server{Addr: ":8443", TLSConfig: c.ServerTLS()}
+	log.Fatal(srv.ListenAndServeTLS("", "")) // the certificate comes from TLSConfig
+}
+
+func ExampleCert_ClientTLS() {
+	root, _ := ca.NewRoot("example root CA")
+	c, err := root.Issue("backup-job", ca.ClientOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	// Trusts servers from root; shows c when a server asks.
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: c.ClientTLS()}}
+	resp, err := client.Get("https://api.example.test:8443/")
+	if err != nil {
+		log.Fatal(err)
+	}
+	_ = resp.Body.Close()
+}
+
+func ExampleCert_MutualTLS() {
+	root, _ := ca.NewRoot("cluster root CA")
+	a, _ := root.Issue("node-a")
+	b, _ := root.Issue("node-b")
+
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", a.MutualTLS())
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.(*tls.Conn).Handshake()
+		_, _ = fmt.Fprintln(conn, "hello, "+conn.(*tls.Conn).ConnectionState().PeerCertificates[0].Subject.CommonName)
+	}()
+
+	cfg := b.MutualTLS()
+	cfg.ServerName = "node-a"
+	conn, err := tls.Dial("tcp", ln.Addr().String(), cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	line, _ := io.ReadAll(conn)
+	fmt.Print(string(line))
+	// Output: hello, node-b
+}
+
+func ExampleCert_TLS() {
+	root, _ := ca.NewRoot("example root CA")
+	c, _ := root.Issue("api.example.test")
+	pair, err := c.TLS() // for a tls.Config of your own
+	if err != nil {
+		log.Fatal(err)
+	}
+	cfg := &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13}
+	fmt.Println(len(cfg.Certificates[0].Certificate)) // the leaf; the root is left out
+	// Output: 1
+}
+
+func ExampleCert_PEM() {
+	root, _ := ca.NewRoot("example root CA")
+	c, _ := root.Issue("api.example.test")
+	cert, key, err := c.PEM() // as nginx, haproxy or openssl take them
+	if err != nil {
+		log.Fatal(err)
+	}
+	certs, _ := ca.ParseCerts(cert)
+	fmt.Println(len(certs), len(key) > 0)
+	// Output: 2 true
+}
+
+func ExampleCert_Root() {
+	root, _ := ca.NewRoot("example root CA")
+	issuing, _ := root.NewIntermediate("example issuing CA")
+	c, _ := issuing.Issue("api.example.test")
+	fmt.Println(c.Root().Subject.CommonName)
+	// Output: example root CA
+}
+
+func ExampleCert_Save() {
+	root, _ := ca.NewRoot("example root CA")
+	c, _ := root.Issue("api.example.test")
+	dir, _ := os.MkdirTemp("", "certs")
+	defer func() { _ = os.RemoveAll(dir) }()
+	if err := c.Save(dir, "api"); err != nil { // api.crt, api.key (0600)
+		log.Fatal(err)
+	}
+	again, err := ca.LoadCert(dir, "api")
+	fmt.Println(again.Leaf.Equal(c.Leaf), err)
+	// Output: true <nil>
+}
+
+func ExampleLoadCert() {
+	c, err := ca.LoadCert("/etc/pki/certs", "api") // api.crt and api.key
+	if err != nil {
+		log.Fatal(err)
+	}
+	if time.Until(c.Leaf.NotAfter) < 14*24*time.Hour {
+		fmt.Println("renew it")
+	}
+}
+
+func ExampleNewKey() {
+	key, err := ca.NewKey(ca.Key(ca.Ed25519))
+	if err != nil {
+		log.Fatal(err)
+	}
+	alg, _ := ca.AlgorithmOf(key.Public())
+	fmt.Println(alg)
+	// Output: Ed25519
+}
+
+func ExampleNewRequest() {
+	key, _ := ca.NewKey()
+	csr, err := ca.NewRequest(key, "web.example.test", ca.Also("www.example.test"),
+		ca.Subject(pkix.Name{Organization: []string{"Example Ltd"}}))
+	if err != nil {
+		log.Fatal(err)
+	}
+	block, _ := pem.Decode(csr)
+	req, _ := x509.ParseCertificateRequest(block.Bytes)
+	fmt.Println(req.Subject.CommonName, req.DNSNames, req.Subject.Organization)
+	// Output: web.example.test [web.example.test www.example.test] [Example Ltd]
+}
+
+func ExampleKeyPEM() {
+	key, _ := ca.NewKey()
+	b, err := ca.KeyPEM(key) // PKCS#8, as openssl pkey reads it
+	if err != nil {
+		log.Fatal(err)
+	}
+	again, err := ca.ParseKey(b)
+	fmt.Println(string(b[:27]), again != nil, err)
+	// Output: -----BEGIN PRIVATE KEY----- true <nil>
+}
+
+func ExampleParseKey() {
+	b, err := os.ReadFile(filepath.Join("/etc/pki/certs", "api.key"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	key, err := ca.ParseKey(b) // PKCS#8, or openssl's older EC and RSA forms
+	if err != nil {
+		log.Fatal(err)
+	}
+	alg, err := ca.AlgorithmOf(key.Public())
+	fmt.Println(alg, err)
+}
+
+func ExampleCertPEM() {
+	root, _ := ca.NewRoot("example root CA")
+	c, _ := root.Issue("api.example.test")
+	bundle := ca.CertPEM(c.Leaf, root.Cert)
+	certs, _ := ca.ParseCerts(bundle)
+	fmt.Println(len(certs))
+	// Output: 2
+}
+
+func ExampleParseCerts() {
+	b, err := os.ReadFile("/etc/ssl/certs/ca-certificates.crt")
+	if err != nil {
+		log.Fatal(err)
+	}
+	certs, err := ca.ParseCerts(b)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(len(certs), "certificates")
+}
+
+func ExampleAlgorithm() {
+	for _, a := range []ca.Algorithm{ca.P256, ca.P384, ca.P521, ca.Ed25519, ca.MLDSA65, ca.MLDSA87, ca.RSA4096} {
+		fmt.Println(a)
+	}
+	// Output:
+	// ECDSA P-256
+	// ECDSA P-384
+	// ECDSA P-521
+	// Ed25519
+	// ML-DSA-65
+	// ML-DSA-87
+	// RSA-4096
+}
+
+func ExampleAlgorithm_String() {
+	fmt.Printf("keys: %s\n", ca.MLDSA87)
+	// Output: keys: ML-DSA-87
+}
+
+func ExampleAlgorithmOf() {
+	key, _ := ca.NewKey(ca.Key(ca.P521))
+	a, err := ca.AlgorithmOf(key.Public())
+	fmt.Println(a, err)
+	// Output: ECDSA P-521 <nil>
+}
+
+func ExampleParseAlgorithm() {
+	for _, name := range []string{"p-256", "ECDSA P-384", "ml-dsa-65", "RSA4096"} {
+		a, err := ca.ParseAlgorithm(name)
+		fmt.Println(a, err)
+	}
+	_, err := ca.ParseAlgorithm("RSA2048")
+	fmt.Println(err != nil)
+	// Output:
+	// ECDSA P-256 <nil>
+	// ECDSA P-384 <nil>
+	// ML-DSA-65 <nil>
+	// RSA-4096 <nil>
+	// true
+}
+
+func ExampleOption() {
+	root, _ := ca.NewRoot("example root CA")
+	opts := []ca.Option{ca.Valid(7 * 24 * time.Hour)}
+	if internalOnly := true; internalOnly {
+		opts = append(opts, ca.Key(ca.Ed25519))
+	}
+	c, err := root.Issue("svc.example.test", opts...)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(c.Leaf.PublicKeyAlgorithm)
+	// Output: Ed25519
+}
+
+func ExampleAlso() {
+	root, _ := ca.NewRoot("example root CA")
+	c, _ := root.Issue("api.example.test", ca.Also("api", "10.0.0.5", "::1", "ops@example.test", "spiffe://example.test/api"))
+	fmt.Println(c.Leaf.DNSNames, c.Leaf.IPAddresses, c.Leaf.EmailAddresses, c.Leaf.URIs[0])
+	// Output: [api.example.test api] [10.0.0.5 ::1] [ops@example.test] spiffe://example.test/api
+}
+
+func ExampleKey() {
+	root, _ := ca.NewRoot("example root CA", ca.Key(ca.MLDSA87))
+	c, _ := root.Issue("api.example.test", ca.Key(ca.MLDSA65))
+	ra, _ := ca.AlgorithmOf(root.Cert.PublicKey)
+	ca2, _ := ca.AlgorithmOf(c.Leaf.PublicKey)
+	fmt.Println(ra, ca2)
+	// Output: ML-DSA-87 ML-DSA-65
+}
+
+func ExampleMaxPathLen() {
+	// A root that allows two levels of intermediates below it.
+	root, _ := ca.NewRoot("example root CA", ca.MaxPathLen(2))
+	fmt.Println(root.Cert.MaxPathLen)
+	// Output: 2
+}
+
+func ExamplePermit() {
+	root, _ := ca.NewRoot("example root CA")
+	issuing, _ := root.NewIntermediate("example issuing CA", ca.Permit("example.test", "10.0.0.0/8"))
+	_, err := issuing.Issue("api.example.test", ca.Also("10.1.2.3"))
+	fmt.Println(err)
+	_, err = issuing.Issue("evil.example.com")
+	fmt.Println(err != nil)
+	// Output:
+	// <nil>
+	// true
+}
+
+func ExampleSubject() {
+	root, _ := ca.NewRoot("example root CA", ca.Subject(pkix.Name{Organization: []string{"Example Ltd"}, Country: []string{"BD"}}))
+	fmt.Println(root.Cert.Subject)
+	// Output: CN=example root CA,O=Example Ltd,C=BD
+}
+
+func ExampleValid() {
+	root, _ := ca.NewRoot("example root CA")
+	c, _ := root.Issue("api.example.test", ca.Valid(48*time.Hour))
+	fmt.Println(c.Leaf.NotAfter.Sub(c.Leaf.NotBefore).Round(time.Hour) <= 49*time.Hour)
+	// Output: true
+}

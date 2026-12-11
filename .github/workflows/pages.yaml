@@ -1,0 +1,58 @@
+name: Pages
+
+# The documentation site, https://dmartsapp.github.io/go-net/: built from the
+# doc comments and examples of every module, and published on each push to
+# main and each module tag.
+on:
+  push:
+    branches: [main]
+    tags: ['*/v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a newer one replaces one still waiting.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  GOWORK: 'off'
+
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the tags, for each module's version
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: docsite/go.mod
+          check-latest: true
+
+      - uses: actions/configure-pages@v6
+
+      - name: Build
+        run: make docs
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

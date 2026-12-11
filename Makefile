@@ -2,12 +2,12 @@ MAKEFLAGS += --silent
 
 # Each directory is a Go module of its own: every target runs in each of them,
 # without the go.work file, as the people who use a module get it.
-MODULES := netlink ping dns telnet udp web iface addr route neigh ipvs wg raft ca examples
+MODULES := netlink ping dns telnet udp web iface addr route neigh ipvs wg raft ca examples docsite
 # The modules with tests that need root (TestRoot*): Linux only.
 ROOT_MODULES := addr iface route neigh ipvs wg
 export GOWORK := off
 
-.PHONY: build vet test test-race test-root examples-linux examples-wg examples-raft examples-ca lint vulncheck check tidy
+.PHONY: build vet test test-race test-root examples-linux examples-wg examples-raft examples-ca docs lint vulncheck check tidy
 
 define each
 	set -e; for m in $(MODULES); do echo "== $$m"; (cd $$m && $(1)); done
@@ -48,6 +48,11 @@ examples-raft:
 # file checked by openssl when there is an OpenSSL 3 (OPENSSL picks one).
 examples-ca:
 	bash examples/check-ca.sh
+
+# The documentation site, as GitHub Pages serves it, into _site: open
+# _site/index.html. It fails if an exported name has no example.
+docs:
+	cd docsite && go run . -root .. -out ../_site -strict
 
 lint:
 	$(call each,golangci-lint run ./...)
