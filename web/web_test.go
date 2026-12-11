@@ -363,3 +363,13 @@ func TestRunFromEnd(t *testing.T) {
 		}
 	}
 }
+
+// A check measures the direct path: the transport never goes through a proxy,
+// whatever HTTP_PROXY and friends say.
+func TestTransportNeverUsesAProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	if tr := new(Checker).transport(); tr.Proxy != nil {
+		t.Error("the transport has a Proxy function: HTTP_PROXY would be honoured")
+	}
+}
