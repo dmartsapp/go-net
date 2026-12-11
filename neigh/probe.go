@@ -21,15 +21,15 @@ import (
 // It needs root (CAP_NET_RAW).
 func ProbeAsRoot(index int, mac net.HardwareAddr, src, ip netip.Addr, wait time.Duration) (who net.HardwareAddr, answered bool, err error) {
 	m, err := ProbeAllAsRoot(index, mac, src, []netip.Addr{ip}, wait)
-	who, answered = m[ip.Unmap()]
+	who, answered = m[ip.Unmap().WithZone("")]
 	return who, answered, err
 }
 
 // ProbeAllAsRoot asks the link who has each of ips at once, as Probe does one: every
 // question sent, then the answers read for up to wait - asking again, a third
 // of the way through, for those not answered yet. The map holds an entry for
-// each address answered for; it returns early once every one has been. ips may
-// mix IPv4 and IPv6.
+// each address answered for, keyed by the address unmapped and without a zone;
+// it returns early once every one has been. ips may mix IPv4 and IPv6.
 // It needs root (CAP_NET_RAW).
 func ProbeAllAsRoot(index int, mac net.HardwareAddr, src netip.Addr, ips []netip.Addr, wait time.Duration) (map[netip.Addr]net.HardwareAddr, error) {
 	out := map[netip.Addr]net.HardwareAddr{}

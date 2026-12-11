@@ -69,7 +69,7 @@ func pair(t *testing.T) (a, b *net.Interface, other *testns.Other) {
 	onB := []netip.Prefix{netip.MustParsePrefix("198.18.2.2/24")}
 	if testns.IPv6() {
 		onA = append(onA, netip.MustParsePrefix("2001:db8:2::1/64"))
-		onB = append(onB, netip.MustParsePrefix("2001:db8:2::2/64"))
+		onB = append(onB, netip.MustParsePrefix("2001:db8:2::2/64"), netip.MustParsePrefix("fe80::b/64")) // a zoned address to probe
 	} else {
 		t.Log("this kernel has no IPv6: IPv4 only")
 	}
@@ -81,7 +81,7 @@ func pair(t *testing.T) (a, b *net.Interface, other *testns.Other) {
 func TestRootProbe(t *testing.T) {
 	a, b, _ := pair(t)
 	src6 := netip.MustParseAddr("2001:db8:2::1")
-	for _, ip := range families("198.18.2.2", "2001:db8:2::2") {
+	for _, ip := range families("198.18.2.2", "2001:db8:2::2", "fe80::b%gonetpa") {
 		who, answered, err := ProbeAsRoot(a.Index, a.HardwareAddr, src6, netip.MustParseAddr(ip), time.Second)
 		if err != nil || !answered || !bytes.Equal(who, b.HardwareAddr) {
 			t.Errorf("Probe %s: %v %v %v, want %v", ip, who, answered, err, b.HardwareAddr)
@@ -204,10 +204,10 @@ func TestRootResolve(t *testing.T) {
 	}
 }
 
-// families is v4, and v6 if this kernel has IPv6.
-func families(v4, v6 string) []string {
+// families is v4, and the v6 ones too if this kernel has IPv6.
+func families(v4 string, v6 ...string) []string {
 	if testns.IPv6() {
-		return []string{v4, v6}
+		return append([]string{v4}, v6...)
 	}
 	return []string{v4}
 }
