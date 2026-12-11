@@ -12,6 +12,24 @@
 //		return err
 //	}
 //	p := &ping.Pinger{Count: 4, Source: ifc.SourceFor}
+//
+// List and ByName return every interface, with - on Linux - its kind (dummy,
+// veth, ipip, bridge, ...), as any user, everywhere.
+//
+// On Linux it also creates and changes interfaces: dummy interfaces, veth
+// pairs, IP-in-IP tunnels (point-to-point, or one that takes tunnelled packets
+// from any sender), an interface's MTU, hardware address and up/down state, and
+// removes them. Those functions - and only those - end in AsRoot: they need
+// root (CAP_NET_ADMIN). On other systems they return an error that wraps
+// errors.ErrUnsupported.
+//
+//	if err := iface.AddDummyAsRoot("vip0", iface.NoARP); err != nil {
+//		return err
+//	}
+//	// IPVS's tunnel forwarding sends IP-in-IP to such an interface on the backends.
+//	if err := iface.AddIPIPExternalAsRoot("tunl1"); err != nil {
+//		return err
+//	}
 package iface
 
 import (
