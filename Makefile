@@ -2,10 +2,12 @@ MAKEFLAGS += --silent
 
 # Each directory is a Go module of its own: every target runs in each of them,
 # without the go.work file, as the people who use a module get it.
-MODULES := ping dns telnet udp web iface examples
+MODULES := netlink ping dns telnet udp web iface addr route neigh ipvs examples
+# The modules with tests that need root (TestRoot*): Linux only.
+ROOT_MODULES := addr iface route neigh ipvs
 export GOWORK := off
 
-.PHONY: build vet test test-race lint vulncheck check tidy
+.PHONY: build vet test test-race test-root examples-linux lint vulncheck check tidy
 
 define each
 	set -e; for m in $(MODULES); do echo "== $$m"; (cd $$m && $(1)); done
@@ -22,6 +24,16 @@ test:
 
 test-race:
 	$(call each,go test ./... -race)
+
+# Linux, with sudo: the tests that change interfaces, addresses, routes,
+# neighbours and IPVS. Each runs in a network namespace of its own, so this
+# machine's own network is not touched. IPVS needs the ip_vs module.
+test-root:
+	set -e; for m in $(ROOT_MODULES); do echo "== $$m"; (cd $$m && go test -c -o /tmp/go-net-$$m.test . && sudo -n /tmp/go-net-$$m.test -test.run '^TestRoot' -test.count=1; rm -f /tmp/go-net-$$m.test); done
+
+# Linux, with sudo: every example command, in a network namespace of its own.
+examples-linux:
+	bash examples/check-linux.sh
 
 lint:
 	$(call each,golangci-lint run ./...)

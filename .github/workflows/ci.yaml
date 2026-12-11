@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [ping, dns, telnet, udp, web, iface, examples]
+        module: [netlink, ping, dns, telnet, udp, web, iface, addr, route, neigh, ipvs, examples]
     steps:
       - uses: actions/checkout@v5
 
@@ -68,11 +68,35 @@ jobs:
 
       - name: go vet and go test -race, module by module
         run: |
-          for m in ping dns telnet udp web iface examples; do
+          for m in netlink ping dns telnet udp web iface addr route neigh ipvs examples; do
             echo "::group::$m"
             (cd "$m" && go vet ./... && go test ./... -race -v) || exit 1
             echo "::endgroup::"
           done
+
+  root:
+    name: Root tests and examples (Linux)
+    runs-on: ubuntu-latest
+    needs: lint-and-vuln-check
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: netlink/go.mod
+          check-latest: true
+
+      - name: Load IPVS
+        run: sudo modprobe ip_vs
+
+      # Each test and the example run make a network namespace of their own:
+      # the runner's network is not touched.
+      - name: Tests that need root (interfaces, addresses, routes, neighbours, IPVS)
+        run: make test-root
+
+      - name: Every example command, as root
+        run: make examples-linux
 
   cross-compile:
     name: Cross-compile check
@@ -110,6 +134,6 @@ jobs:
 
       - name: Build every module for ${{ matrix.goos }}/${{ matrix.goarch }}
         run: |
-          for m in ping dns telnet udp web iface examples; do
+          for m in netlink ping dns telnet udp web iface addr route neigh ipvs examples; do
             (cd "$m" && go build ./...) || exit 1
           done

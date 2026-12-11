@@ -2,9 +2,13 @@
 
 [![CI](https://github.com/dmartsapp/go-net/actions/workflows/ci.yaml/badge.svg)](https://github.com/dmartsapp/go-net/actions/workflows/ci.yaml)
 
-Networking checks for Go programs, without root wherever the system allows it. They are what [shint](https://github.com/dmartsapp/shint)'s commands run underneath.
+Networking for Go programs: checks that work without root wherever the system allows it, and, on Linux, the kernel plumbing a load balancer is built from (interfaces, tunnels, addresses with leases, routes, neighbours, IPVS). They are what [shint](https://github.com/dmartsapp/shint)'s commands and [theLB](https://github.com/dmartsapp/thelb)'s data plane run underneath.
 
-Each directory is a **Go module of its own**: import only the one you need. Each is versioned on its own, and none depends on another.
+Each directory is a **Go module of its own**, so import only the one you need. Each is versioned on its own.
+
+**Root is in the name.** A function that needs root or administrator rights ends in **`AsRoot`** (`iface.AddVethAsRoot`, `addr.PutAsRoot`, `ipvs.OpenAsRoot`, ...), and only those do. Everything else works as any user. Where a task can be done either way, there is a function for each: `neigh.Resolve` finds who has an address as any user, and `neigh.ProbeAsRoot` asks the link directly.
+
+### Checks (any user, every system)
 
 | Module | Import path | What it does | Behind shint's | Depends on |
 |---|---|---|---|---|
@@ -12,27 +16,38 @@ Each directory is a **Go module of its own**: import only the one you need. Each
 | [telnet](telnet) | `github.com/dmartsapp/go-net/telnet` | TCP port checks: open, closed, filtered or unreachable, how long the connection took, runs of attempts, statistics | `telnet` | the standard library only |
 | [udp](udp) | `github.com/dmartsapp/go-net/udp` | UDP probes: a reply (open), port unreachable (closed) or silence (open\|filtered), what came back, runs, statistics | `udp` | the standard library only |
 | [web](web) | `github.com/dmartsapp/go-net/web` | HTTP and HTTPS checks: status, headers, body, bytes on the wire, where the time went per hop (DNS, connect, TLS, wait, download), redirects, runs, statistics | `web` | the standard library only |
-| [dns](dns) | `github.com/dmartsapp/go-net/dns` | Lookups both ways through the system's resolver (a name's addresses; an address's names, once or in runs); questions to DNS servers directly, as `dig` asks; a name's zone and name servers | `dns`, `rdns`, the lookup before every check | `golang.org/x/net` |
-| [iface](iface) | `github.com/dmartsapp/go-net/iface` | Finding an interface, and picking from its addresses the one to send to each destination from | `--interface` | the standard library only |
+| [dns](dns) | `github.com/dmartsapp/go-net/dns` | Lookups both ways through the system's resolver; questions to DNS servers directly, as `dig` asks; a name's zone and name servers | `dns`, `rdns`, the lookup before every check | `golang.org/x/net` |
 
-More modules come as shint's other commands move here: Wake-on-LAN, NTP, TLS certificates, routes and neighbours, sockets.
+### The machine's network (reading: any user, every system; changing: Linux, `AsRoot`)
+
+| Module | Import path | Any user | Linux, root (`AsRoot`) | Depends on |
+|---|---|---|---|---|
+| [iface](iface) | `github.com/dmartsapp/go-net/iface` | find an interface and the address to send from; list interfaces with their kind | create dummy interfaces, veth pairs and IP-in-IP tunnels (point to point, or taking any sender's); set MTU, hardware address, up/down; remove | [netlink](netlink) |
+| [addr](addr) | `github.com/dmartsapp/go-net/addr` | list addresses (label, flags, lifetime) | add and remove addresses; **leases**: addresses the kernel removes by itself unless renewed, thousands renewed on one socket | [netlink](netlink) |
+| [route](route) | `github.com/dmartsapp/go-net/route` | the routing table; which route and gateway carry traffic; where the system sends from | add, replace and remove routes | [netlink](netlink), `golang.org/x/net`, `x/sys` |
+| [neigh](neigh) | `github.com/dmartsapp/go-net/neigh` | the neighbour table (ARP, NDP); resolve an address | pin entries; announce an address (gratuitous ARP, unsolicited NA); probe the link for who has addresses (RFC 5227, NS) | [netlink](netlink), `golang.org/x/net`, `x/sys` |
+| [ipvs](ipvs) | `github.com/dmartsapp/go-net/ipvs` | (IPVS answers root only) | virtual services, destinations by direct routing, tunnel or NAT, counters, persistence, connection sync daemons | [netlink](netlink) |
+| [netlink](netlink) | `github.com/dmartsapp/go-net/netlink` | the netlink client under the modules above: requests, attributes, generic netlink, pipelining | (as each request needs) | the standard library only |
+
+More modules come as shint's other commands move here: Wake-on-LAN, NTP, TLS certificates, sockets.
 
 ```bash
 go get github.com/dmartsapp/go-net/ping@latest
 ```
 
-Requires Go 1.27.5 or newer. Every module is at **v0.2.0**: ready to use, with an API that may still change until v1.0.0, which comes once shint has shipped on them.
+Requires Go 1.27.5 or newer. Every module is at **v0.3.0**: ready to use, with an API that may still change until v1.0.0, which comes once shint and theLB have shipped on them.
 
 ## How every module works
 
-- **Typed results, no printing.** Every request or attempt ends as a value: what came back, how long it took, and when it failed, an error you can tell apart with `errors.Is` and `errors.As`.
+- **Typed results, no printing.** Every request or attempt ends as a value: what came back, how long it took, and, when it failed, an error you can tell apart with `errors.Is` and `errors.As`. The kernel's refusals come back as `syscall.Errno` (`errors.Is(err, syscall.EEXIST)`), and what a system cannot do wraps `errors.ErrUnsupported`.
 - **A context ends anything.** Cancel it (Ctrl+C) or give it a deadline. A run then returns at once with what had finished, so a caller can still print statistics.
 - **Addresses, not names.** Checks take `netip.Addr` and `netip.AddrPort`. Look a name up first (`dns.Lookup`, or any other way): the lookup gets its own time limit, the address family is chosen there, and every address of a name is checked on its own.
 - **`Source` picks the address to send from**, per destination: a `func(dst netip.Addr) (netip.Addr, error)`, which `iface.Interface.SourceFor` provides.
 - **The zero value is ready to use**, and a settings struct can be shared by goroutines.
 - **Times come from the system's finest clock** (the performance counter on Windows, where Go's own clock is too coarse for a round trip on the same network).
+- **Network namespaces are respected.** The Linux modules use the calling thread's namespace, so a goroutine that has entered another one (locked to its thread) reads and changes that one.
 
-Together:
+Checks together:
 
 ```go
 addrs, err := dns.Lookup(ctx, "example.com", "ip") // go-net/dns
@@ -53,9 +68,39 @@ results, err := c.Run(ctx, netip.AddrPortFrom(addrs[0], 443))
 fmt.Println(telnet.Summarize(results))
 ```
 
+A load balancer's director, as root on Linux:
+
+```go
+vip := netip.MustParseAddr("192.0.2.10")
+eth0, _ := net.InterfaceByName("eth0")
+
+// Is the VIP free? Ask the link, not the cache.
+if who, taken, _ := neigh.ProbeAsRoot(eth0.Index, eth0.HardwareAddr, netip.Addr{}, vip, time.Second); taken {
+	return fmt.Errorf("%s is in use by %v", vip, who)
+}
+// Hold it as a lease: if this program dies, the VIP goes with it.
+go func() {
+	for range time.Tick(3 * time.Second) {
+		_ = addr.PutAsRoot(eth0.Index, netip.PrefixFrom(vip, 32), addr.Options{}, 10*time.Second)
+	}
+}()
+_ = neigh.AnnounceAsRoot(eth0.Index, eth0.HardwareAddr, vip) // tell the link
+
+// Balance port 80 over two backends.
+c, err := ipvs.OpenAsRoot()
+if err != nil {
+	return err
+}
+web := ipvs.Service{Addr: vip, Protocol: ipvs.TCP, Port: 80, Scheduler: "wrr"}
+_ = c.AddService(web)
+_ = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.21"), Port: 80, Weight: 1, Forward: ipvs.Tunnel})
+_ = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.22"), Port: 80, Weight: 1, Forward: ipvs.Tunnel})
+// On each backend: iface.AddIPIPExternalAsRoot("tunl1"), and the VIP on a NOARP dummy.
+```
+
 ## Examples
 
-[examples](examples) is a module of small programs built on the others, to show their use and to try them on a system. From a checkout:
+[examples](examples) is a module of small programs built on the others, one per module, with a subcommand for each of its functions. They show how each function is used and let you try them on a system. From a checkout:
 
 ```bash
 cd examples
@@ -65,13 +110,29 @@ go run ./udp -hex "00 00 01 00 00 01 00 00 00 00 00 00 00 00 01 00 01" 1.1.1.1 5
 go run ./web -c 3 -timing https://example.com/
 go run ./dig example.com MX @1.1.1.1
 go run ./dig -x -c 3 1.1.1.1
+
+go run ./iface list
+go run ./addr list
+go run ./route table
+go run ./route match 1.1.1.1
+go run ./neigh table
+go run ./neigh resolve 192.168.1.1
+
+sudo go run ./iface add-dummy vip0 noarp
+sudo go run ./iface plumb vip0 192.0.2.10/32 10s       # an address with a timeout, renewed until Ctrl+C
+sudo go run ./route add 10.99.0.0/16 via 192.0.2.254 dev eth0
+sudo go run ./neigh probe eth0 192.0.2.10 2001:db8::10
+sudo go run ./ipvs add-service tcp 192.0.2.10 80 wrr
 ```
+
+`bash examples/check-linux.sh` runs every command of the iface, addr, route, neigh, ipvs and netlink examples in a network namespace of its own, as root through sudo, and checks each result (91 checks). Run as any user with `NOSUDO=1 unshare -r -n bash examples/check-linux.sh`, it does everything but IPVS.
 
 ## Versions
 
-Each module is tagged on its own, with its directory in front: `ping/v0.2.0`, `dns/v0.2.0`, and so on; `go get github.com/dmartsapp/go-net/ping@latest` picks the newest. The repository's plain tags (`v0.9.0` to `v2.0.1`) are go-ping's.
+Each module is tagged on its own, with its directory in front: `ping/v0.3.0`, `ipvs/v0.3.0`, and so on; `go get github.com/dmartsapp/go-net/ping@latest` picks the newest. The repository's plain tags (`v0.9.0` to `v2.0.1`) are go-ping's.
 
-- **v0.2.0** (all modules): `FromEnd` on `telnet`, `udp` and `web` runs - one attempt at a time, the interval timed from the end of the previous one; a negative `ping` `Interval` floods as `ping -f` (each round once the last is answered, at most `FloodInterval` later), and the ping loop reads replies before sending, so a burst to a fast host loses nothing; Go 1.27.5 and `golang.org/x/net` v0.64.0, for the Go 1.27.4 standard library's security fixes. `dns` and `iface` change only in those versions. This is the version shint v4.5.0 is built on.
+- **v0.3.0** (all modules): the kernel's side, from theLB and shint. New modules: `netlink` (the client under the rest: attributes, generic netlink, pipelined requests), `addr` (addresses, with leases the kernel ends by itself), `route` (the routing table on every system; routes added, replaced, removed on Linux), `neigh` (the neighbour table on every system; resolving as any user; pinning, announcing and probing on Linux), `ipvs` (services, destinations by direct routing, tunnel or NAT, counters, persistence, sync daemons). `iface` gains listing with kinds, and on Linux creating dummy interfaces, veth pairs and IP-in-IP tunnels, setting MTU, hardware address and up/down, and removing. Functions that need root end in `AsRoot`. `golang.org/x/net` v0.65.0, `x/sys` v0.51.0. `ping`, `dns`, `telnet`, `udp` and `web` change only in those versions.
+- **v0.2.0** (all modules): `FromEnd` on `telnet`, `udp` and `web` runs, with one attempt at a time and the interval timed from the end of the previous one. A negative `ping` `Interval` floods as `ping -f`: each round once the last is answered, at most `FloodInterval` later. The ping loop reads replies before sending, so a burst to a fast host loses nothing. Go 1.27.5 and `golang.org/x/net` v0.64.0, for the Go 1.27.4 standard library's security fixes. This is the version shint v4.5.0 is built on.
 - **v0.1.0** (all modules): the first release of the modules.
 
 ## Coming from go-ping
@@ -80,4 +141,4 @@ This repository was **go-ping**. go-ping v2 is still at `github.com/dmartsapp/go
 
 ## Working on it
 
-`make check` builds, vets, tests (with the race detector) and lints every module, each on its own. `go.work` ties the modules together for an editor opened at the root; CI and the Makefile set `GOWORK=off`, so each module is tested as the people who use it get it.
+`make check` builds, vets, tests (with the race detector) and lints every module, each on its own. On Linux, `make test-root` runs the tests that change the network, each in a network namespace of its own (sudo, and the `ip_vs` module for IPVS), and `make examples-linux` runs every example command the same way. `go.work` ties the modules together for an editor opened at the root. CI and the Makefile set `GOWORK=off`, so each module is tested as the people who use it get it.
