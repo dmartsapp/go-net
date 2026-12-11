@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/dmartsapp/go-net/addr v0.3.1
-	github.com/dmartsapp/go-net/iface v0.3.1
+	github.com/dmartsapp/go-net/iface v0.3.2
 	github.com/dmartsapp/go-net/netlink v0.3.0
 	github.com/dmartsapp/go-net/route v0.3.0
 )
