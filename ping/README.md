@@ -32,6 +32,7 @@ Pinging 1.1.1.1 three times prints:
 
 - **`Run` can be stopped.** When its context ends (Ctrl+C, a deadline), `Run` returns at once with every request that had finished.
 - **Requests go out on time,** one round every `Interval` to every address, whether or not earlier ones were answered, as `ping(8)` does. `Jitter` adds a random wait to each interval.
+- **A negative `Interval` floods, as `ping -f`:** each round goes as soon as the one before is answered, and at most `FloodInterval` (10 ms) after it, so a fast host is pinged as fast as it answers without overrunning the system's socket buffers. (macOS limits ICMPv6 echo replies to a few hundred a second, even from `::1`, so an IPv6 flood there loses some.)
 - **Times are measured with the system's finest clock**, so a loopback ping shows `0.193ms`, not `0ms`.
 - **`HopLimit`** sets the TTL / hop limit of the requests; **`Source`** picks the local address to send from for each destination (go-net/iface gives one from an interface).
 

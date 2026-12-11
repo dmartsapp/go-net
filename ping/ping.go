@@ -17,7 +17,11 @@ import (
 // Defaults for a Pinger's zero fields, and the largest payload.
 const (
 	DefaultInterval = time.Second
-	DefaultTimeout  = time.Second
+
+	// FloodInterval is the longest wait between rounds when Pinger.Interval
+	// is negative, for requests that are not answered sooner.
+	FloodInterval  = 10 * time.Millisecond
+	DefaultTimeout = time.Second
 
 	// MaxSize is the largest Pinger.Size: what fits in one IPv4 datagram after
 	// the IPv4 and ICMP headers. A request larger than the path MTU allows
@@ -35,9 +39,16 @@ type Pinger struct {
 	Count int
 
 	// Interval is the time from one round of requests to the next, a round
-	// being one request to each address. Zero means DefaultInterval; negative
-	// means no wait. Rounds are sent on time whether or not earlier requests
-	// have been answered, as ping(8) does.
+	// being one request to each address. Zero means DefaultInterval. Rounds
+	// are sent on time whether or not earlier requests have been answered, as
+	// ping(8) does.
+	//
+	// Negative means flood, as ping -f: each round goes out as soon as every
+	// request of the one before has ended, and at most FloodInterval after it,
+	// so a fast host is pinged as fast as it answers without overrunning the
+	// system's socket buffers (sending thousands at once loses replies that
+	// did come back). With Jitter, a negative Interval is a random wait of up
+	// to Jitter instead.
 	Interval time.Duration
 
 	// Jitter adds a random wait of up to this much to every interval, so that
@@ -218,6 +229,7 @@ type run struct {
 
 	pending map[key]*pending
 	queue   []*pending // in the order sent, which is the order of their deadlines
+	last    []*pending // the latest round's requests still to be answered, when flooding
 	replies []Reply
 	buf     []byte // for reading an error queue from the run's own goroutine
 }
@@ -333,15 +345,32 @@ func (r *run) loop(ctx context.Context) ([]Reply, error) {
 		if err := ctx.Err(); err != nil {
 			return r.replies, err
 		}
+		// Take every reply already read before anything else. Sending first
+		// would let a run with no interval outpace its readers: they block on
+		// a full events channel, the socket's receive buffer fills, and the
+		// system drops replies that did come back.
+		for drained := false; !drained; {
+			select {
+			case ev := <-r.events:
+				r.match(ev)
+			default:
+				drained = true
+			}
+		}
 		now := time.Now()
 		r.expire(now)
-		if sending && !now.Before(next) {
+		if sending && (!now.Before(next) || (round > 0 && r.flooding() && r.answered())) {
 			round++
 			r.send(round)
-			if r.p.Count > 0 && round >= r.p.Count {
+			switch {
+			case r.p.Count > 0 && round >= r.p.Count:
 				sending = false
-			} else if next = next.Add(r.wait()); next.Before(now) {
-				next = now // fell behind (a slow OnReply): carry on from now, no burst
+			case r.flooding():
+				next = now.Add(FloodInterval)
+			default:
+				if next = next.Add(r.wait()); next.Before(now) {
+					next = now // fell behind (a slow OnReply): carry on from now, no burst
+				}
 			}
 		}
 		if !sending && len(r.queue) == 0 {
@@ -365,6 +394,20 @@ func (r *run) loop(ctx context.Context) ([]Reply, error) {
 	}
 }
 
+// flooding is whether rounds go as fast as they are answered (a negative
+// Interval, without Jitter).
+func (r *run) flooding() bool { return r.interval < 0 && r.p.Jitter == 0 }
+
+// answered is whether every request of the latest round has ended.
+func (r *run) answered() bool {
+	for _, pd := range r.last {
+		if !pd.done {
+			return false
+		}
+	}
+	return true
+}
+
 // wait is the time until the next round.
 func (r *run) wait() time.Duration {
 	d := max(r.interval, 0)
@@ -376,6 +419,7 @@ func (r *run) wait() time.Duration {
 
 // send sends request number seq to every destination.
 func (r *run) send(seq int) {
+	r.last = r.last[:0]
 	for _, t := range r.targets {
 		rep := Reply{Addr: t.addr, Seq: seq, Size: len(r.payload)}
 		if t.err != nil || t.sock.err != nil {
@@ -407,6 +451,9 @@ func (r *run) send(seq int) {
 		pd := &pending{reply: rep, sentAt: sentAt, key: t.sock.key(t.addr, t.sock.id, seq), deadline: rep.Sent.Add(r.timeout)}
 		r.pending[pd.key] = pd
 		r.queue = append(r.queue, pd)
+		if r.flooding() {
+			r.last = append(r.last, pd)
+		}
 	}
 }
 

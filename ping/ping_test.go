@@ -232,3 +232,35 @@ func TestReplyString(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// A flood (negative Interval) goes as fast as replies come back, and must not
+// lose any: the run loop used to send round after round while its readers sat
+// blocked on a full events channel, so the socket's receive buffer overflowed
+// and Linux loopback lost a third of 2000 requests.
+func TestFloodLosesNothing(t *testing.T) {
+	slow := func(Reply) { time.Sleep(20 * time.Microsecond) } // a caller printing each line
+	for _, addr := range []netip.Addr{loopback4, loopback6} {
+		if addr.Is6() && runtime.GOOS == "darwin" {
+			continue // macOS limits ICMPv6 echo replies to a few hundred a second, even to ::1
+		}
+		p := &Pinger{Count: 2000, Interval: -1, Timeout: 3 * time.Second, OnReply: slow}
+		replies := runOrSkip(t, p, addr)
+		if s := Summarize(replies); s.Sent != 2000 || s.Received != 2000 {
+			t.Errorf("%s: %d sent, %d received, want 2000 each", addr, s.Sent, s.Received)
+		}
+	}
+}
+
+// A flood still moves on when a round is not answered: at most FloodInterval
+// after it, not after Timeout.
+func TestFloodDoesNotWaitForTimeouts(t *testing.T) {
+	p := &Pinger{Count: 20, Interval: -1, Timeout: time.Second}
+	start := time.Now()
+	replies := runOrSkip(t, p, testNet1)
+	if took := time.Since(start); took > time.Second+20*FloodInterval+500*time.Millisecond {
+		t.Errorf("20 unanswered rounds took %v, want about Timeout plus 20 x FloodInterval", took)
+	}
+	if len(replies) != 20 {
+		t.Errorf("got %d replies, want 20", len(replies))
+	}
+}
