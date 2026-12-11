@@ -1,18 +1,23 @@
 // Command addr shows the addr module: listing addresses as any user and - on
-// Linux, as root - adding, leasing and removing them.
+// Linux, as root - adding, leasing and removing them. The address is all it
+// needs: the interface is the one that has it, or the one on its network;
+// on=NAME says when neither does (a /32 VIP on a dummy interface).
 //
 //	go run ./addr list
-//	sudo go run ./addr add vip0 192.0.2.10/32
-//	sudo go run ./addr put vip0 192.0.2.11/32 30s      # gone 30 s after the last put
-//	sudo go run ./addr put-all vip0 30s 192.0.2.12/32 192.0.2.13/32
-//	sudo go run ./addr delete vip0 192.0.2.10/32
+//	sudo go run ./addr add 10.0.0.50/24                        # on the interface on 10.0.0.0/24
+//	sudo go run ./addr add 192.0.2.10/32 on=vip0 label=vip     # vip0:vip
+//	sudo go run ./addr put 192.0.2.11/32 30s on=vip0           # gone 30 s after the last put
+//	sudo go run ./addr put 192.0.2.11/32 30s                   # renewed: it is on vip0 now
+//	sudo go run ./addr put-all 30s 192.0.2.12/32 192.0.2.13/32 on=vip0
+//	sudo go run ./addr delete 192.0.2.10                       # wherever it is
 package main
 
 import (
 	"fmt"
-	"net"
 	"net/netip"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dmartsapp/go-net/addr"
@@ -22,7 +27,7 @@ func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
-	args := os.Args[2:]
+	args, opts := split(os.Args[2:])
 	var err error
 	switch os.Args[1] {
 	case "list":
@@ -33,31 +38,31 @@ func main() {
 				if a.Lifetime > 0 {
 					life = a.Lifetime.String()
 				}
-				fmt.Printf("%d\t%s\t%s\tflags %#x\t%s\n", a.Index, a.Prefix, label(a.Label), a.Flags, life)
+				fmt.Printf("%s\t%s\t%s\tflags %#x\t%s\n", a.Interface, a.Prefix, dash(a.Label), a.Flags, life)
 			}
 		}
 	case "add":
-		need(args, 2)
-		err = addr.AddAsRoot(index(args[0]), netip.MustParsePrefix(args[1]), addr.Options{Flags: addr.NoDAD})
+		need(args, 1)
+		err = addr.AddAsRoot(netip.MustParsePrefix(args[0]), opts...)
 	case "put":
-		need(args, 3)
-		err = addr.PutAsRoot(index(args[0]), netip.MustParsePrefix(args[1]), addr.Options{Flags: addr.NoDAD}, duration(args[2]))
+		need(args, 2)
+		err = addr.PutAsRoot(netip.MustParsePrefix(args[0]), duration(args[1]), opts...)
 	case "put-all":
-		need(args, 3)
-		var leases []addr.Lease
-		for _, p := range args[2:] {
-			leases = append(leases, addr.Lease{Index: index(args[0]), Prefix: netip.MustParsePrefix(p), Options: addr.Options{Flags: addr.NoDAD}})
+		need(args, 2)
+		var ps []netip.Prefix
+		for _, p := range args[1:] {
+			ps = append(ps, netip.MustParsePrefix(p))
 		}
 		var failed map[netip.Addr]error
-		if failed, err = addr.PutAllAsRoot(leases, duration(args[1])); err == nil {
+		if failed, err = addr.PutAllAsRoot(ps, duration(args[0]), opts...); err == nil {
 			for a, e := range failed {
 				fmt.Printf("%s: %v\n", a, e)
 			}
-			fmt.Printf("%d put, %d failed\n", len(leases)-len(failed), len(failed))
+			fmt.Printf("%d put, %d failed\n", len(ps)-len(failed), len(failed))
 		}
 	case "delete":
-		need(args, 2)
-		err = addr.DeleteAsRoot(index(args[0]), netip.MustParsePrefix(args[1]))
+		need(args, 1)
+		err = addr.DeleteAsRoot(netip.MustParseAddr(args[0]), opts...)
 	default:
 		usage()
 	}
@@ -66,12 +71,30 @@ func main() {
 	}
 }
 
-func index(name string) int {
-	i, err := net.InterfaceByName(name)
-	if err != nil {
-		die(err)
+// split separates the options - on=NAME, label=L, proto=N, nodad - from the
+// other arguments. IPv6 addresses get NoDAD unless dad is given: usable at once.
+func split(words []string) (args []string, opts []addr.Option) {
+	dad := false
+	for _, w := range words {
+		k, v, _ := strings.Cut(w, "=")
+		switch k {
+		case "on":
+			opts = append(opts, addr.On(v))
+		case "label":
+			opts = append(opts, addr.Label(v))
+		case "proto":
+			n, _ := strconv.Atoi(v)
+			opts = append(opts, addr.Proto(uint8(n)))
+		case "dad":
+			dad = true
+		default:
+			args = append(args, w)
+		}
 	}
-	return i.Index
+	if !dad {
+		opts = append(opts, addr.NoDAD)
+	}
+	return args, opts
 }
 
 func duration(s string) time.Duration {
@@ -82,11 +105,11 @@ func duration(s string) time.Duration {
 	return d
 }
 
-func label(l string) string {
-	if l == "" {
+func dash(s string) string {
+	if s == "" {
 		return "-"
 	}
-	return l
+	return s
 }
 
 func need(args []string, n int) {
@@ -96,7 +119,8 @@ func need(args []string, n int) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: addr list | add IFACE PREFIX | put IFACE PREFIX LIFETIME | put-all IFACE LIFETIME PREFIX... | delete IFACE PREFIX")
+	fmt.Fprintln(os.Stderr, "usage: addr list | add PREFIX | put PREFIX LIFETIME | put-all LIFETIME PREFIX... | delete ADDR\n"+
+		"options, anywhere: on=NAME label=L proto=N dad")
 	os.Exit(2)
 }
 

@@ -23,11 +23,12 @@
 // root (CAP_NET_ADMIN). On other systems they return an error that wraps
 // errors.ErrUnsupported.
 //
-//	if err := iface.AddDummyAsRoot("vip0", iface.NoARP); err != nil {
+//	vip0, err := iface.AddDummyAsRoot("vip0", iface.NoARP) // vip0.Index: the next free one
+//	if err != nil {
 //		return err
 //	}
 //	// IPVS's tunnel forwarding sends IP-in-IP to such an interface on the backends.
-//	if err := iface.AddIPIPExternalAsRoot("tunl1"); err != nil {
+//	if _, err := iface.AddIPIPExternalAsRoot("tunl1"); err != nil {
 //		return err
 //	}
 package iface

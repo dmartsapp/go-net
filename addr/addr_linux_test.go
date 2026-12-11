@@ -44,38 +44,54 @@ func TestRootAddAndDelete(t *testing.T) {
 	testns.Enter(t)
 	ifc := testns.Dummy(t, "gonet0", true)
 	v4 := netip.MustParsePrefix("198.18.0.20/32")
-	if err := AddAsRoot(ifc.Index, v4, Options{Label: "gonet0:vip", Proto: 116}); err != nil {
+	if err := AddAsRoot(v4); err == nil {
+		t.Error("a /32 on no interface's network, no interface named")
+	}
+	if err := AddAsRoot(v4, On("gonet0"), Label("vip"), Proto(116)); err != nil {
 		t.Fatal(err)
 	}
-	if err := AddAsRoot(ifc.Index, v4, Options{}); !errors.Is(err, syscall.EEXIST) {
+	// It is on gonet0 now: the same address again finds gonet0 by itself.
+	if err := AddAsRoot(v4); !errors.Is(err, syscall.EEXIST) {
 		t.Errorf("adding it again: %v, want EEXIST", err)
 	}
 	a, ok := find(t, ifc.Index, v4)
-	if !ok || a.Label != "gonet0:vip" || (a.HasProto && a.Proto != 116) || a.Lifetime != 0 {
+	if !ok || a.Label != "gonet0:vip" || a.Interface != "gonet0" || (a.HasProto && a.Proto != 116) || a.Lifetime != 0 {
 		t.Errorf("%+v %v", a, ok)
 	}
-	added := []netip.Prefix{v4}
+	// An address on gonet0's network goes on gonet0 with no interface named.
+	if err := AddAsRoot(netip.MustParsePrefix("198.18.7.1/24"), On("gonet0")); err != nil {
+		t.Fatal(err)
+	}
+	near := netip.MustParsePrefix("198.18.7.2/24")
+	if err := AddAsRoot(near); err != nil {
+		t.Fatalf("an address on gonet0's network: %v", err)
+	}
+	if _, ok := find(t, ifc.Index, near); !ok {
+		t.Error("not on gonet0")
+	}
+	added := []netip.Prefix{v4, near}
 	if testns.IPv6() {
 		v6 := netip.MustParsePrefix("2001:db8::20/128")
-		if err := AddAsRoot(ifc.Index, v6, Options{Flags: NoDAD}); err != nil {
+		if err := AddAsRoot(v6, On("gonet0"), NoDAD); err != nil {
 			t.Fatal(err)
 		}
-		if a, ok := find(t, ifc.Index, v6); !ok || a.Flags&NoDAD == 0 {
+		if a, ok := find(t, ifc.Index, v6); !ok || a.Flags&FlagNoDAD == 0 {
 			t.Errorf("v6 %+v %v", a, ok)
 		}
 		added = append(added, v6)
 	} else {
 		t.Log("this kernel has no IPv6: IPv4 only")
 	}
+	// Deleting needs the address only: its interface and length are found.
 	for _, p := range added {
-		if err := DeleteAsRoot(ifc.Index, p); err != nil {
+		if err := DeleteAsRoot(p.Addr()); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := find(t, ifc.Index, p); ok {
 			t.Errorf("%s is still there", p)
 		}
 	}
-	if err := DeleteAsRoot(ifc.Index, v4); !errors.Is(err, syscall.EADDRNOTAVAIL) {
+	if err := DeleteAsRoot(v4.Addr()); !errors.Is(err, syscall.EADDRNOTAVAIL) {
 		t.Errorf("deleting it again: %v, want EADDRNOTAVAIL", err)
 	}
 }
@@ -86,14 +102,15 @@ func TestRootALeasedAddressLapses(t *testing.T) {
 	testns.Enter(t)
 	ifc := testns.Dummy(t, "gonetl", true)
 	vip := netip.MustParsePrefix("198.18.0.30/32")
-	if err := PutAsRoot(ifc.Index, vip, Options{Proto: 116}, 2*time.Second); err != nil {
+	if err := PutAsRoot(vip, 2*time.Second, On("gonetl"), Proto(116)); err != nil {
 		t.Fatal(err)
 	}
 	if a, ok := find(t, ifc.Index, vip); !ok || a.Lifetime <= 0 || a.Lifetime > 2*time.Second {
 		t.Fatalf("a leased address: %+v %v", a, ok)
 	}
 	time.Sleep(1500 * time.Millisecond)
-	if err := PutAsRoot(ifc.Index, vip, Options{Proto: 116}, 2*time.Second); err != nil {
+	// Renewing needs no interface: the address is on it.
+	if err := PutAsRoot(vip, 2*time.Second, Proto(116)); err != nil {
 		t.Fatalf("renewing: %v", err)
 	}
 	time.Sleep(1500 * time.Millisecond)
@@ -115,17 +132,18 @@ func TestRootALeasedAddressLapses(t *testing.T) {
 func TestRootManyLeasesOnOneSocket(t *testing.T) {
 	testns.Enter(t)
 	ifc := testns.Dummy(t, "gonetm", true)
-	var leases []Lease
+	var ps []netip.Prefix
 	for i := range 100 {
-		leases = append(leases, Lease{Index: ifc.Index, Prefix: netip.PrefixFrom(netip.AddrFrom4([4]byte{198, 18, 20, byte(i)}), 32), Options: Options{Proto: 116}})
+		ps = append(ps, netip.PrefixFrom(netip.AddrFrom4([4]byte{198, 18, 20, byte(i)}), 32))
 	}
-	leases = append(leases, Lease{Index: 1 << 20, Prefix: netip.MustParsePrefix("198.18.21.1/32")})
-	failed, err := PutAllAsRoot(leases, 30*time.Second)
-	if err != nil {
-		t.Fatal(err)
+	failed, err := PutAllAsRoot(ps, 30*time.Second, On("gonetm"), Proto(116))
+	if err != nil || len(failed) != 0 {
+		t.Fatal(failed, err)
 	}
-	if len(failed) != 1 || failed[netip.MustParseAddr("198.18.21.1")] == nil {
-		t.Errorf("failed: %v; want only the address on no interface", failed)
+	// On an interface that is not there, every one fails, and says so.
+	failed, err = PutAllAsRoot(ps[:3], 30*time.Second, On("gonet-none"))
+	if err != nil || len(failed) != 3 {
+		t.Errorf("on no interface: %v %v", failed, err)
 	}
 	list, _ := List()
 	n := 0
@@ -137,10 +155,14 @@ func TestRootManyLeasesOnOneSocket(t *testing.T) {
 	if n != 100 {
 		t.Errorf("%d leased addresses; want 100", n)
 	}
+	// Renewed with no interface named: each is found where it is.
+	if failed, err := PutAllAsRoot(ps, 30*time.Second); err != nil || len(failed) != 0 {
+		t.Errorf("renewing: %v %v", failed, err)
+	}
 }
 
 func TestShortLeaseRefused(t *testing.T) {
-	if err := PutAsRoot(1, netip.MustParsePrefix("198.18.0.1/32"), Options{}, 500*time.Millisecond); err == nil {
+	if err := PutAsRoot(netip.MustParsePrefix("198.18.0.1/32"), 500*time.Millisecond); err == nil {
 		t.Error("a lease under a second")
 	}
 }

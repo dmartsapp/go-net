@@ -18,20 +18,43 @@ type Link struct {
 	HardwareAddr net.HardwareAddr
 }
 
-// Option changes how an interface is created.
-type Option int
+// Option changes how an interface is created. Every one is optional: by
+// default an interface is up, answers ARP, and has the next free index.
+type Option func(*create)
 
-const (
+type create struct {
+	noARP, down      bool
+	index, peerIndex int
+	peer             string
+	local            netip.Addr
+	ttl              uint8
+}
+
+var (
 	// NoARP creates an interface that never answers ARP or neighbour
 	// discovery: addresses on it are accepted, never announced.
-	NoARP Option = 1 << iota
-	// Down leaves the interface down; it is brought up otherwise.
-	Down
+	NoARP Option = func(c *create) { c.noARP = true }
+	// Down leaves the interface down.
+	Down Option = func(c *create) { c.down = true }
 )
 
-// IPIP is a point-to-point IP-in-IP tunnel's ends.
-type IPIP struct {
-	Local  netip.Addr // this machine's end; may be left unset
-	Remote netip.Addr // the far end
-	TTL    uint8      // of the outer packets; 0 inherits the inner packet's
-}
+// Index creates the interface with index n, failing (syscall.EEXIST) if n is
+// taken. Without it the kernel gives the next free index; the returned Link
+// says which.
+func Index(n int) Option { return func(c *create) { c.index = n } }
+
+// Peer names a veth pair's other end; by default it is the name with "p"
+// added (veth0 and veth0p). Ignored for every other kind.
+func Peer(name string) Option { return func(c *create) { c.peer = name } }
+
+// PeerIndex creates a veth pair's other end with index n, as Index does the
+// interface itself. Ignored for every other kind.
+func PeerIndex(n int) Option { return func(c *create) { c.peerIndex = n } }
+
+// LocalEnd sets a point-to-point tunnel's local end; by default the kernel
+// uses the address of the way to the far end. Ignored for every other kind.
+func LocalEnd(a netip.Addr) Option { return func(c *create) { c.local = a } }
+
+// TTL sets the TTL of a tunnel's outer packets; by default they inherit the
+// inner packet's. Ignored for every other kind.
+func TTL(n uint8) Option { return func(c *create) { c.ttl = n } }

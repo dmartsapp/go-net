@@ -4,9 +4,15 @@
 //	go run ./iface list
 //	go run ./iface find en0
 //	go run ./iface source en0 2001:db8::1
-//	sudo go run ./iface add-dummy vip0 noarp
-//	sudo go run ./iface add-veth veth0 veth1
-//	sudo go run ./iface add-ipip tun0 198.51.100.1 198.51.100.2 64
+//
+// Creating takes a name, and options only where the defaults do not do:
+//
+//	sudo go run ./iface add-dummy vip0                       # up, the next free index
+//	sudo go run ./iface add-dummy vip0 noarp index=4242
+//	sudo go run ./iface add-veth veth0                       # and its peer veth0p
+//	sudo go run ./iface add-veth veth0 peer=veth1 index=500 peer-index=501
+//	sudo go run ./iface add-ipip tun0 198.51.100.2           # the far end only
+//	sudo go run ./iface add-ipip tun0 198.51.100.2 local=198.51.100.1 ttl=64
 //	sudo go run ./iface add-ipip-external tunl1
 //	sudo go run ./iface mtu veth0 1400
 //	sudo go run ./iface mac veth0 52:54:00:12:34:56
@@ -17,8 +23,9 @@
 // Plumbing an address with a timeout - a lease the kernel ends by itself unless
 // it is renewed (go-net/addr's PutAsRoot):
 //
-//	sudo go run ./iface plumb vip0 192.0.2.10/32 10s        # renewed until Ctrl+C, then lapses
-//	sudo go run ./iface plumb vip0 192.0.2.10/32 10s 1m     # renewed for a minute, then lapses
+//	sudo go run ./iface plumb 192.0.2.10/32 10s on=vip0      # renewed until Ctrl+C, then lapses
+//	sudo go run ./iface plumb 192.0.2.10/32 10s 1m on=vip0   # renewed for a minute, then lapses
+//	sudo go run ./iface plumb 10.0.0.50/24 10s               # on the interface on 10.0.0.0/24
 package main
 
 import (
@@ -29,6 +36,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dmartsapp/go-net/addr"
@@ -66,55 +74,49 @@ func main() {
 		}
 	case "add-dummy":
 		need(args, 1)
-		var opts []iface.Option
-		if len(args) > 1 && args[1] == "noarp" {
-			opts = append(opts, iface.NoARP)
-		}
-		err = iface.AddDummyAsRoot(args[0], opts...)
+		err = show(iface.AddDummyAsRoot(args[0], options(args[1:])...))
 	case "add-veth":
-		need(args, 2)
-		err = iface.AddVethAsRoot(args[0], args[1])
+		need(args, 1)
+		err = show(iface.AddVethAsRoot(args[0], options(args[1:])...))
 	case "add-ipip":
-		need(args, 3)
-		t := iface.IPIP{Local: netip.MustParseAddr(args[1]), Remote: netip.MustParseAddr(args[2])}
-		if len(args) > 3 {
-			ttl, _ := strconv.Atoi(args[3])
-			t.TTL = uint8(ttl)
-		}
-		err = iface.AddIPIPAsRoot(args[0], t)
+		need(args, 2)
+		err = show(iface.AddIPIPAsRoot(args[0], netip.MustParseAddr(args[1]), options(args[2:])...))
 	case "add-ipip-external":
 		need(args, 1)
-		err = iface.AddIPIPExternalAsRoot(args[0])
+		err = show(iface.AddIPIPExternalAsRoot(args[0], options(args[1:])...))
 	case "up", "down":
 		need(args, 1)
-		err = withIndex(args[0], func(i int) error { return iface.SetUpAsRoot(i, os.Args[1] == "up") })
+		err = iface.SetUpAsRoot(args[0], os.Args[1] == "up")
 	case "mtu":
 		need(args, 2)
 		mtu, _ := strconv.Atoi(args[1])
-		err = withIndex(args[0], func(i int) error { return iface.SetMTUAsRoot(i, mtu) })
+		err = iface.SetMTUAsRoot(args[0], mtu)
 	case "mac":
 		need(args, 2)
 		mac, perr := net.ParseMAC(args[1])
 		if perr != nil {
 			die(perr)
 		}
-		err = withIndex(args[0], func(i int) error { return iface.SetHardwareAddrAsRoot(i, mac) })
+		err = iface.SetHardwareAddrAsRoot(args[0], mac)
 	case "delete":
 		need(args, 1)
-		err = withIndex(args[0], iface.DeleteAsRoot)
+		err = iface.DeleteAsRoot(args[0])
 	case "plumb":
-		need(args, 3)
-		lifetime, perr := time.ParseDuration(args[2])
+		need(args, 2)
+		lifetime, perr := time.ParseDuration(args[1])
 		if perr != nil {
 			die(perr)
 		}
 		var hold time.Duration // 0: until Ctrl+C
-		if len(args) > 3 {
-			if hold, perr = time.ParseDuration(args[3]); perr != nil {
+		var on []addr.Option
+		for _, a := range args[2:] {
+			if name, ok := strings.CutPrefix(a, "on="); ok {
+				on = append(on, addr.On(name))
+			} else if hold, perr = time.ParseDuration(a); perr != nil {
 				die(perr)
 			}
 		}
-		err = withIndex(args[0], func(i int) error { return plumb(i, netip.MustParsePrefix(args[1]), lifetime, hold) })
+		err = plumb(netip.MustParsePrefix(args[0]), lifetime, hold, on)
 	default:
 		usage()
 	}
@@ -123,10 +125,47 @@ func main() {
 	}
 }
 
-// plumb holds p on the interface as a lease of lifetime, renewing it every
-// third of that, for hold (or until Ctrl+C); then it stops renewing and
-// watches the kernel take the address away by itself.
-func plumb(index int, p netip.Prefix, lifetime, hold time.Duration) error {
+// options turns words into creation options: noarp, down, index=N, peer=NAME,
+// peer-index=N, local=ADDR, ttl=N.
+func options(words []string) []iface.Option {
+	var opts []iface.Option
+	for _, w := range words {
+		k, v, _ := strings.Cut(w, "=")
+		n, _ := strconv.Atoi(v)
+		switch k {
+		case "noarp":
+			opts = append(opts, iface.NoARP)
+		case "down":
+			opts = append(opts, iface.Down)
+		case "index":
+			opts = append(opts, iface.Index(n))
+		case "peer":
+			opts = append(opts, iface.Peer(v))
+		case "peer-index":
+			opts = append(opts, iface.PeerIndex(n))
+		case "local":
+			opts = append(opts, iface.LocalEnd(netip.MustParseAddr(v)))
+		case "ttl":
+			opts = append(opts, iface.TTL(uint8(n)))
+		default:
+			die(fmt.Errorf("%q: not an option (noarp, down, index=N, peer=NAME, peer-index=N, local=ADDR, ttl=N)", w))
+		}
+	}
+	return opts
+}
+
+// show prints the interface just created.
+func show(l iface.Link, err error) error {
+	if err == nil {
+		fmt.Printf("created %s: index %d, %s, %s\n", l.Name, l.Index, kind(l.Kind), l.Flags)
+	}
+	return err
+}
+
+// plumb holds p as a lease of lifetime, renewing it every third of that, for
+// hold (or until Ctrl+C); then it stops renewing and watches the kernel take
+// the address away by itself.
+func plumb(p netip.Prefix, lifetime, hold time.Duration, on []addr.Option) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if hold > 0 {
@@ -134,23 +173,23 @@ func plumb(index int, p netip.Prefix, lifetime, hold time.Duration) error {
 		ctx, cancel = context.WithTimeout(ctx, hold)
 		defer cancel()
 	}
-	o := addr.Options{Flags: addr.NoDAD}
+	opts := append([]addr.Option{addr.NoDAD}, on...)
 	for {
-		if err := addr.PutAsRoot(index, p, o, lifetime); err != nil {
+		if err := addr.PutAsRoot(p, lifetime, opts...); err != nil {
 			return err
 		}
 		fmt.Printf("%s  %s held: it lapses %s from now unless renewed\n", time.Now().Format("15:04:05"), p, lifetime)
 		select {
 		case <-ctx.Done():
 			fmt.Printf("%s  stopped renewing; the kernel removes %s by itself\n", time.Now().Format("15:04:05"), p)
-			return watchLapse(index, p, lifetime)
+			return watchLapse(p, lifetime)
 		case <-time.After(lifetime / 3):
 		}
 	}
 }
 
 // watchLapse waits for the address to go, and says when it went.
-func watchLapse(index int, p netip.Prefix, lifetime time.Duration) error {
+func watchLapse(p netip.Prefix, lifetime time.Duration) error {
 	start := time.Now()
 	for time.Since(start) < lifetime+5*time.Second {
 		list, err := addr.List()
@@ -159,7 +198,7 @@ func watchLapse(index int, p netip.Prefix, lifetime time.Duration) error {
 		}
 		there := false
 		for _, a := range list {
-			if a.Index == index && a.Prefix.Addr() == p.Addr() {
+			if a.Prefix.Addr() == p.Addr() {
 				there = true
 			}
 		}
@@ -170,14 +209,6 @@ func watchLapse(index int, p netip.Prefix, lifetime time.Duration) error {
 		time.Sleep(200 * time.Millisecond)
 	}
 	return fmt.Errorf("%s is still there %s after its lifetime", p, 5*time.Second)
-}
-
-func withIndex(name string, f func(int) error) error {
-	l, err := iface.ByName(name)
-	if err != nil {
-		return fmt.Errorf("%s: %w", name, err)
-	}
-	return f(l.Index)
 }
 
 func kind(k string) string {
@@ -194,9 +225,10 @@ func need(args []string, n int) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: iface list | find NAME | source NAME DST | add-dummy NAME [noarp] | add-veth A B |\n"+
-		"       add-ipip NAME LOCAL REMOTE [TTL] | add-ipip-external NAME | up|down NAME | mtu NAME N | mac NAME MAC | delete NAME |\n"+
-		"       plumb NAME PREFIX LIFETIME [HOLD]")
+	fmt.Fprintln(os.Stderr, "usage: iface list | find NAME | source NAME DST |\n"+
+		"       add-dummy NAME [OPTION...] | add-veth NAME [OPTION...] | add-ipip NAME REMOTE [OPTION...] | add-ipip-external NAME |\n"+
+		"       up|down NAME | mtu NAME N | mac NAME MAC | delete NAME | plumb PREFIX LIFETIME [HOLD] [on=NAME]\n"+
+		"options: noarp down index=N peer=NAME peer-index=N local=ADDR ttl=N")
 	os.Exit(2)
 }
 

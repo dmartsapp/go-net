@@ -51,38 +51,51 @@ l, err := iface.ByName("eth0") // syscall.ENODEV on Linux if there is none
 
 ## Creating and changing (Linux, root)
 
+Creating takes a name, and returns the interface as the kernel made it. Everything else is optional:
+
+| Option | Default | Applies to |
+| --- | --- | --- |
+| `iface.Index(n)` | the next free index (the returned `Link` says which) | every kind |
+| `iface.NoARP` | answers ARP and neighbour discovery | every kind |
+| `iface.Down` | brought up | every kind |
+| `iface.Peer("veth1")` | the name with `p` added (`veth0p`) | veth |
+| `iface.PeerIndex(n)` | the next free index | veth |
+| `iface.LocalEnd(addr)` | left to the kernel: the address of the way to the far end | point-to-point IP-in-IP |
+| `iface.TTL(n)` | the inner packet's | point-to-point IP-in-IP |
+
 ```go
 // A dummy: takes addresses, drops what is sent through it. NoARP: its
 // addresses are accepted, never announced - where a load balancer's backends
 // hold the VIP.
-err := iface.AddDummyAsRoot("vip0", iface.NoARP)
+vip0, err := iface.AddDummyAsRoot("vip0", iface.NoARP)
+fmt.Println(vip0.Index) // the next free one
 
-// A veth pair: what one end sends, the other receives.
-err = iface.AddVethAsRoot("veth0", "veth1")
+// Or at the index you choose; syscall.EEXIST if it is taken.
+_, err = iface.AddDummyAsRoot("vip1", iface.Index(4242))
 
-// IP-in-IP. Point to point:
-err = iface.AddIPIPAsRoot("tun0", iface.IPIP{
-	Local:  netip.MustParseAddr("198.51.100.1"), // may be left unset
-	Remote: netip.MustParseAddr("198.51.100.2"),
-	TTL:    64, // 0: the inner packet's
-})
+// A veth pair: what one end sends, the other receives. veth0 and veth0p.
+_, err = iface.AddVethAsRoot("veth0")
+_, err = iface.AddVethAsRoot("veth2", iface.Peer("veth3"), iface.Index(500), iface.PeerIndex(501))
+
+// IP-in-IP, point to point: the far end is all it needs.
+_, err = iface.AddIPIPAsRoot("tun0", netip.MustParseAddr("198.51.100.2"))
+_, err = iface.AddIPIPAsRoot("tun1", netip.MustParseAddr("198.51.100.3"), iface.LocalEnd(netip.MustParseAddr("198.51.100.1")), iface.TTL(64))
 // Or one that takes tunnelled packets from any sender and unwraps them (one
 // per network namespace): IPVS's tunnel forwarding sends to such an interface
 // on the backends.
-err = iface.AddIPIPExternalAsRoot("tunl1")
+_, err = iface.AddIPIPExternalAsRoot("tunl1")
 
-l, _ := iface.ByName("veth0")
-err = iface.SetMTUAsRoot(l.Index, 1400)            // syscall.EINVAL if out of range
-err = iface.SetHardwareAddrAsRoot(l.Index, mac)    // a net.HardwareAddr
-err = iface.SetUpAsRoot(l.Index, false)            // down; true brings it up
-err = iface.DeleteAsRoot(l.Index)                  // a veth pair goes together
+err = iface.SetMTUAsRoot("veth0", 1400)         // syscall.EINVAL if out of range
+err = iface.SetHardwareAddrAsRoot("veth0", mac) // a net.HardwareAddr
+err = iface.SetUpAsRoot("veth0", false)         // down; true brings it up
+err = iface.DeleteAsRoot("veth0")               // a veth pair goes together
 ```
 
 To put an address on an interface, with or without a timeout, use go-net's [addr](../addr). `addr.PutAsRoot` holds an address as a lease the kernel ends by itself unless it is renewed, so the address goes with the program even if the program is killed. The iface example shows it end to end:
 
 ```bash
 sudo go run ./iface add-dummy vip0 noarp
-sudo go run ./iface plumb vip0 192.0.2.10/32 3s 4s   # renewed for 4 s, then it lapses
+sudo go run ./iface plumb 192.0.2.10/32 3s 4s on=vip0   # renewed for 4 s, then it lapses
 ```
 ```
 12:34:00  192.0.2.10/32 held: it lapses 3s from now unless renewed
@@ -92,7 +105,7 @@ sudo go run ./iface plumb vip0 192.0.2.10/32 3s 4s   # renewed for 4 s, then it 
 12:34:07  192.0.2.10/32 lapsed, 2.2s after the last renewal stopped
 ```
 
-Every `Add...AsRoot` brings the interface up unless given `iface.Down`, and fails with `syscall.EEXIST` if the name is taken. The options apply to both ends of a veth pair. Tunnel ends are IPv4 addresses.
+Every `Add...AsRoot` fails with `syscall.EEXIST` if the name (or the index asked for) is taken. The options apply to both ends of a veth pair, but `Index` to the named end only and `PeerIndex` to the peer only. Tunnel ends are IPv4 addresses.
 
 ## Tests
 

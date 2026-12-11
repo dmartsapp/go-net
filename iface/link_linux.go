@@ -4,7 +4,9 @@ package iface
 
 import (
 	"errors"
+	"fmt"
 	"net"
+	"net/netip"
 	"syscall"
 
 	"github.com/dmartsapp/go-net/netlink"
@@ -29,127 +31,165 @@ func ifinfomsg(index int, flags, change uint32) []byte {
 	return b
 }
 
-// createFlags are the interface flags opts ask for, and the ones they set.
-func createFlags(opts []Option) (flags, change uint32) {
-	var o Option
-	for _, x := range opts {
-		o |= x
+func options(opts []Option) create {
+	var c create
+	for _, o := range opts {
+		if o != nil {
+			o(&c)
+		}
 	}
+	return c
+}
+
+var errIndex = errors.New("iface: an interface index is positive (or left out: the next free one)")
+
+// createFlags are the interface flags c asks for, and the ones it sets.
+func createFlags(c create) (flags, change uint32) {
 	change = syscall.IFF_UP | syscall.IFF_NOARP
-	if o&Down == 0 {
+	if !c.down {
 		flags |= syscall.IFF_UP
 	}
-	if o&NoARP != 0 {
+	if c.noARP {
 		flags |= syscall.IFF_NOARP
 	}
 	return flags, change
 }
 
-func create(name string, opts []Option, info []byte) error {
-	flags, change := createFlags(opts)
-	b := ifinfomsg(0, flags, change)
+// add creates the interface and returns it as the kernel made it.
+func add(name string, c create, info []byte) (Link, error) {
+	if c.index < 0 || c.peerIndex < 0 {
+		return Link{}, errIndex
+	}
+	flags, change := createFlags(c)
+	b := ifinfomsg(c.index, flags, change)
 	b = netlink.AppendAttr(b, syscall.IFLA_IFNAME, netlink.CString(name))
 	b = netlink.AppendNested(b, syscall.IFLA_LINKINFO, info)
-	_, err := netlink.Execute(netlink.Route, netlink.Request{Type: syscall.RTM_NEWLINK, Flags: netlink.FlagAck | netlink.FlagCreate | netlink.FlagExcl, Body: b})
-	return err
+	if _, err := netlink.Execute(netlink.Route, netlink.Request{Type: syscall.RTM_NEWLINK, Flags: netlink.FlagAck | netlink.FlagCreate | netlink.FlagExcl, Body: b}); err != nil {
+		return Link{}, err
+	}
+	return ByName(name)
 }
 
-// AddDummyAsRoot creates a dummy interface: one that takes addresses and drops what
-// is sent through it. It fails (syscall.EEXIST) if the name is taken.
+// AddDummyAsRoot creates a dummy interface: one that takes addresses and drops
+// what is sent through it. It fails (syscall.EEXIST) if the name is taken.
 // It needs root (CAP_NET_ADMIN).
-func AddDummyAsRoot(name string, opts ...Option) error {
-	return create(name, opts, netlink.AppendAttr(nil, iflaInfoKind, []byte("dummy")))
+func AddDummyAsRoot(name string, opts ...Option) (Link, error) {
+	return add(name, options(opts), netlink.AppendAttr(nil, iflaInfoKind, []byte("dummy")))
 }
 
-// AddIPIPExternalAsRoot creates an IP-in-IP tunnel in collect-metadata mode: it takes
-// IP-in-IP packets from any sender and unwraps them (one such interface per
-// network namespace).
+// AddIPIPExternalAsRoot creates an IP-in-IP tunnel in collect-metadata mode: it
+// takes IP-in-IP packets from any sender and unwraps them (one such interface
+// per network namespace).
 // It needs root (CAP_NET_ADMIN).
-func AddIPIPExternalAsRoot(name string, opts ...Option) error {
+func AddIPIPExternalAsRoot(name string, opts ...Option) (Link, error) {
 	info := netlink.AppendAttr(nil, iflaInfoKind, []byte("ipip"))
 	info = netlink.AppendNested(info, iflaInfoData, netlink.AppendAttr(nil, iflaIPTunCollectMeta, nil))
-	return create(name, opts, info)
+	return add(name, options(opts), info)
 }
 
 var errIPIPFamily = errors.New("iface: an IP-in-IP tunnel's ends are IPv4 addresses")
 
-// AddIPIPAsRoot creates a point-to-point IP-in-IP tunnel between t.Local and t.Remote.
+// AddIPIPAsRoot creates a point-to-point IP-in-IP tunnel to remote, an IPv4
+// address. LocalEnd and TTL are optional.
 // It needs root (CAP_NET_ADMIN).
-func AddIPIPAsRoot(name string, t IPIP, opts ...Option) error {
-	if !t.Remote.Unmap().Is4() || (t.Local.IsValid() && !t.Local.Unmap().Is4()) {
-		return errIPIPFamily
+func AddIPIPAsRoot(name string, remote netip.Addr, opts ...Option) (Link, error) {
+	t := options(opts)
+	if !remote.Unmap().Is4() || (t.local.IsValid() && !t.local.Unmap().Is4()) {
+		return Link{}, errIPIPFamily
 	}
 	var data []byte
-	if t.Local.IsValid() {
-		data = netlink.AppendAttr(data, iflaIPTunLocal, t.Local.Unmap().AsSlice())
+	if t.local.IsValid() {
+		data = netlink.AppendAttr(data, iflaIPTunLocal, t.local.Unmap().AsSlice())
 	}
-	data = netlink.AppendAttr(data, iflaIPTunRemote, t.Remote.Unmap().AsSlice())
-	data = netlink.AppendAttr(data, iflaIPTunTTL, []byte{t.TTL})
+	data = netlink.AppendAttr(data, iflaIPTunRemote, remote.Unmap().AsSlice())
+	data = netlink.AppendAttr(data, iflaIPTunTTL, []byte{t.ttl})
 	info := netlink.AppendAttr(nil, iflaInfoKind, []byte("ipip"))
 	info = netlink.AppendNested(info, iflaInfoData, data)
-	return create(name, opts, info)
+	return add(name, t, info)
 }
 
-// AddVethAsRoot creates a pair of virtual Ethernet interfaces, name and peer: what
-// one sends, the other receives. The options apply to both. It needs root
-// (CAP_NET_ADMIN).
-func AddVethAsRoot(name, peer string, opts ...Option) error {
+// AddVethAsRoot creates a pair of virtual Ethernet interfaces: what one sends,
+// the other receives. The other end is named by Peer, or is name with "p"
+// added. The options apply to both, but Index to name only and PeerIndex to
+// the peer only. It returns name's Link; ByName finds the peer's.
+// It needs root (CAP_NET_ADMIN).
+func AddVethAsRoot(name string, opts ...Option) (Link, error) {
+	c := options(opts)
+	peer := c.peer
+	if peer == "" {
+		peer = name + "p"
+	}
 	// The peer is created down and brought up after: the kernel configures it
 	// before the pair is joined, and a veth without its peer will not come up
 	// (ENOTCONN).
-	flags, change := createFlags(opts)
-	p := ifinfomsg(0, flags&^syscall.IFF_UP, change)
+	flags, change := createFlags(c)
+	p := ifinfomsg(c.peerIndex, flags&^syscall.IFF_UP, change)
 	p = netlink.AppendAttr(p, syscall.IFLA_IFNAME, netlink.CString(peer))
 	info := netlink.AppendAttr(nil, iflaInfoKind, []byte("veth"))
 	info = netlink.AppendNested(info, iflaInfoData, netlink.AppendNested(nil, vethInfoPeer, p))
-	if err := create(name, opts, info); err != nil {
-		return err
+	l, err := add(name, c, info)
+	if err != nil || c.down {
+		return l, err
 	}
-	if flags&syscall.IFF_UP == 0 {
-		return nil
+	return l, SetUpAsRoot(peer, true)
+}
+
+// index is the index of the interface called name.
+func index(name string) (int, error) {
+	ifc, err := net.InterfaceByName(name)
+	if err != nil {
+		return 0, fmt.Errorf("iface: %w", err)
 	}
-	ifc, err := net.InterfaceByName(peer)
+	return ifc.Index, nil
+}
+
+func set(name string, attrs []byte) error {
+	i, err := index(name)
 	if err != nil {
 		return err
 	}
-	return SetUpAsRoot(ifc.Index, true)
-}
-
-func set(index int, attrs []byte) error {
-	b := append(ifinfomsg(index, 0, 0), attrs...)
-	_, err := netlink.Execute(netlink.Route, netlink.Request{Type: syscall.RTM_NEWLINK, Flags: netlink.FlagAck, Body: b})
+	b := append(ifinfomsg(i, 0, 0), attrs...)
+	_, err = netlink.Execute(netlink.Route, netlink.Request{Type: syscall.RTM_NEWLINK, Flags: netlink.FlagAck, Body: b})
 	return err
 }
 
 // SetMTUAsRoot sets the interface's MTU (syscall.EINVAL if it is out of range).
 // It needs root (CAP_NET_ADMIN).
-func SetMTUAsRoot(index, mtu int) error {
+func SetMTUAsRoot(name string, mtu int) error {
 	v := make([]byte, 4)
 	netlink.Native.PutUint32(v, uint32(mtu))
-	return set(index, netlink.AppendAttr(nil, syscall.IFLA_MTU, v))
+	return set(name, netlink.AppendAttr(nil, syscall.IFLA_MTU, v))
 }
 
 // SetHardwareAddrAsRoot sets the interface's hardware (MAC) address.
 // It needs root (CAP_NET_ADMIN).
-func SetHardwareAddrAsRoot(index int, mac net.HardwareAddr) error {
-	return set(index, netlink.AppendAttr(nil, syscall.IFLA_ADDRESS, mac))
+func SetHardwareAddrAsRoot(name string, mac net.HardwareAddr) error {
+	return set(name, netlink.AppendAttr(nil, syscall.IFLA_ADDRESS, mac))
 }
 
 // SetUpAsRoot brings the interface up, or down.
 // It needs root (CAP_NET_ADMIN).
-func SetUpAsRoot(index int, up bool) error {
+func SetUpAsRoot(name string, up bool) error {
+	i, err := index(name)
+	if err != nil {
+		return err
+	}
 	var flags uint32
 	if up {
 		flags = syscall.IFF_UP
 	}
-	_, err := netlink.Execute(netlink.Route, netlink.Request{Type: syscall.RTM_NEWLINK, Flags: netlink.FlagAck, Body: ifinfomsg(index, flags, syscall.IFF_UP)})
+	_, err = netlink.Execute(netlink.Route, netlink.Request{Type: syscall.RTM_NEWLINK, Flags: netlink.FlagAck, Body: ifinfomsg(i, flags, syscall.IFF_UP)})
 	return err
 }
 
-// DeleteAsRoot removes the interface (syscall.ENODEV if there is none).
+// DeleteAsRoot removes the interface; a veth pair goes with either end.
 // It needs root (CAP_NET_ADMIN).
-func DeleteAsRoot(index int) error {
-	_, err := netlink.Execute(netlink.Route, netlink.Request{Type: syscall.RTM_DELLINK, Flags: netlink.FlagAck, Body: ifinfomsg(index, 0, 0)})
+func DeleteAsRoot(name string) error {
+	i, err := index(name)
+	if err != nil {
+		return err
+	}
+	_, err = netlink.Execute(netlink.Route, netlink.Request{Type: syscall.RTM_DELLINK, Flags: netlink.FlagAck, Body: ifinfomsg(i, 0, 0)})
 	return err
 }
 

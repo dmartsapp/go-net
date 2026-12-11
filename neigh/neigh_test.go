@@ -73,22 +73,31 @@ func TestTable(t *testing.T) {
 		if !n.Addr.IsValid() || n.Addr.IsMulticast() || n.Index == 0 {
 			t.Errorf("not a neighbour: %+v", n)
 		}
-		if got, ok, err := Lookup(n.Index, n.Addr); err != nil || !ok || got.Addr != n.Addr {
-			t.Errorf("Lookup(%d, %v) = %+v %v %v", n.Index, n.Addr, got, ok, err)
+		if got, ok, err := Lookup(n.Addr, On(n.Interface)); n.Interface != "" && (err != nil || !ok || got.Addr != n.Addr) {
+			t.Errorf("Lookup(%v, On(%s)) = %+v %v %v", n.Addr, n.Interface, got, ok, err)
+		}
+		if _, ok, err := Lookup(n.Addr); err != nil || !ok {
+			t.Errorf("Lookup(%v) on any interface: %v %v", n.Addr, ok, err)
 		}
 	}
-	if _, ok, err := Lookup(1<<30, netip.MustParseAddr("192.0.2.1")); ok || err != nil {
-		t.Errorf("no such interface: %v %v", ok, err)
+	if _, _, err := Lookup(netip.MustParseAddr("192.0.2.1"), On("gonet-nonesuch")); err == nil {
+		t.Error("no such interface, no error")
+	}
+	if _, ok, err := Lookup(netip.MustParseAddr("192.0.2.254")); ok || err != nil {
+		t.Errorf("no such neighbour: %v %v", ok, err)
 	}
 	t.Logf("%d neighbours", len(table))
 }
 
 func TestInvalidAddress(t *testing.T) {
-	if _, _, err := ProbeAsRoot(1, nil, netip.Addr{}, netip.Addr{}, time.Millisecond); !errors.Is(err, errInvalid) {
+	if _, _, err := ProbeAsRoot(netip.Addr{}, time.Millisecond); !errors.Is(err, errInvalid) {
 		t.Errorf("Probe: %v", err)
 	}
+	if _, _, err := Lookup(netip.Addr{}); !errors.Is(err, errInvalid) {
+		t.Errorf("Lookup: %v", err)
+	}
 	if runtime.GOOS == "linux" {
-		if err := AnnounceAsRoot(1, nil, netip.Addr{}); !errors.Is(err, errInvalid) {
+		if err := AnnounceAsRoot(netip.Addr{}); !errors.Is(err, errInvalid) {
 			t.Errorf("Announce: %v", err)
 		}
 	}
@@ -101,15 +110,15 @@ func TestChangesUnsupportedElsewhere(t *testing.T) {
 	ip := netip.MustParseAddr("192.0.2.1")
 	mac := net.HardwareAddr{2, 0, 0, 0, 0, 1}
 	for name, err := range map[string]error{
-		"PinAsRoot":      PinAsRoot(1, ip, mac),
-		"UnpinAsRoot":    UnpinAsRoot(1, ip),
-		"AnnounceAsRoot": AnnounceAsRoot(1, mac, ip),
+		"PinAsRoot":      PinAsRoot(ip, mac),
+		"UnpinAsRoot":    UnpinAsRoot(ip),
+		"AnnounceAsRoot": AnnounceAsRoot(ip),
 	} {
 		if !errors.Is(err, errors.ErrUnsupported) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, _, err := ProbeAsRoot(1, mac, netip.Addr{}, ip, time.Millisecond); !errors.Is(err, errors.ErrUnsupported) {
+	if _, _, err := ProbeAsRoot(ip, time.Millisecond); !errors.Is(err, errors.ErrUnsupported) {
 		t.Errorf("Probe: %v", err)
 	}
 }

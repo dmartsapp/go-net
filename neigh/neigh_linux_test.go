@@ -26,10 +26,11 @@ func TestRootPinLookupUnpin(t *testing.T) {
 	}
 	mac, _ := net.ParseMAC("52:54:00:00:00:21")
 	for _, ip := range ips {
-		if err := PinAsRoot(d.Index, ip, mac); err != nil {
+		// The interface is found from the address: gonetn is on its network.
+		if err := PinAsRoot(ip, mac); err != nil {
 			t.Fatalf("Pin %v: %v", ip, err)
 		}
-		n, ok, err := Lookup(d.Index, ip)
+		n, ok, err := Lookup(ip, On("gonetn"))
 		if err != nil || !ok || n.State != Permanent || n.MAC.String() != mac.String() || n.Interface != "gonetn" {
 			t.Errorf("pinned %v: %+v %v %v", ip, n, ok, err)
 		}
@@ -42,19 +43,19 @@ func TestRootPinLookupUnpin(t *testing.T) {
 		}
 		// Pinning again replaces the entry.
 		other, _ := net.ParseMAC("52:54:00:00:00:22")
-		if err := PinAsRoot(d.Index, ip, other); err != nil {
+		if err := PinAsRoot(ip, other, On("gonetn")); err != nil {
 			t.Fatal(err)
 		}
-		if n, _, _ := Lookup(d.Index, ip); n.MAC.String() != other.String() {
+		if n, _, _ := Lookup(ip); n.MAC.String() != other.String() {
 			t.Errorf("re-pinned %v: %+v", ip, n)
 		}
-		if err := UnpinAsRoot(d.Index, ip); err != nil {
+		if err := UnpinAsRoot(ip); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok, _ := Lookup(d.Index, ip); ok {
+		if _, ok, _ := Lookup(ip); ok {
 			t.Errorf("%v is still there", ip)
 		}
-		if err := UnpinAsRoot(d.Index, ip); !errors.Is(err, syscall.ENOENT) {
+		if err := UnpinAsRoot(ip); !errors.Is(err, syscall.ENOENT) {
 			t.Errorf("unpinning %v twice: %v, want ENOENT", ip, err)
 		}
 	}
@@ -80,15 +81,23 @@ func pair(t *testing.T) (a, b *net.Interface, other *testns.Other) {
 
 func TestRootProbe(t *testing.T) {
 	a, b, _ := pair(t)
-	src6 := netip.MustParseAddr("2001:db8:2::1")
+	// Only the address: the interface, its MAC and the IPv6 source are found.
 	for _, ip := range families("198.18.2.2", "2001:db8:2::2", "fe80::b%gonetpa") {
-		who, answered, err := ProbeAsRoot(a.Index, a.HardwareAddr, src6, netip.MustParseAddr(ip), time.Second)
+		who, answered, err := ProbeAsRoot(netip.MustParseAddr(ip), time.Second)
 		if err != nil || !answered || !bytes.Equal(who, b.HardwareAddr) {
 			t.Errorf("Probe %s: %v %v %v, want %v", ip, who, answered, err, b.HardwareAddr)
 		}
 	}
+	// Everything said.
+	src6 := netip.MustParseAddr("2001:db8:2::1")
+	for _, ip := range families("198.18.2.2", "2001:db8:2::2") {
+		who, answered, err := ProbeAsRoot(netip.MustParseAddr(ip), time.Second, On("gonetpa"), MAC(a.HardwareAddr), Source(src6))
+		if err != nil || !answered || !bytes.Equal(who, b.HardwareAddr) {
+			t.Errorf("Probe %s, all options: %v %v %v", ip, who, answered, err)
+		}
+	}
 	start := time.Now()
-	if who, answered, err := ProbeAsRoot(a.Index, a.HardwareAddr, src6, netip.MustParseAddr("198.18.2.99"), 300*time.Millisecond); err != nil || answered {
+	if who, answered, err := ProbeAsRoot(netip.MustParseAddr("198.18.2.99"), 300*time.Millisecond); err != nil || answered {
 		t.Errorf("nobody has .99: %v %v %v", who, answered, err)
 	}
 	if took := time.Since(start); took < 250*time.Millisecond || took > time.Second {
@@ -102,12 +111,12 @@ func TestRootProbe(t *testing.T) {
 		ips = append(ips, netip.MustParseAddr("2001:db8:2::2"), netip.MustParseAddr("2001:db8:2::99"))
 		want = 2
 	}
-	m, err := ProbeAllAsRoot(a.Index, a.HardwareAddr, src6, ips, 500*time.Millisecond)
+	m, err := ProbeAllAsRoot(ips, 500*time.Millisecond)
 	if err != nil || len(m) != want || !bytes.Equal(m[ips[0]], b.HardwareAddr) || (want == 2 && !bytes.Equal(m[ips[3]], b.HardwareAddr)) {
 		t.Errorf("ProbeAll: %v %v", m, err)
 	}
 	// This machine's own address is not taken by anyone else on the link.
-	if who, answered, _ := ProbeAsRoot(a.Index, a.HardwareAddr, src6, netip.MustParseAddr("198.18.2.1"), 300*time.Millisecond); answered {
+	if who, answered, _ := ProbeAsRoot(netip.MustParseAddr("198.18.2.1"), 300*time.Millisecond); answered {
 		t.Errorf("an answer for this machine's own address: %v", who)
 	}
 }
@@ -146,7 +155,9 @@ func TestRootAnnounce(t *testing.T) {
 	if arp < 0 || ip6 < 0 {
 		t.FailNow()
 	}
-	if err := AnnounceAsRoot(a.Index, a.HardwareAddr, vip4); err != nil {
+	testns.Addr(t, a.Index, netip.PrefixFrom(vip4, 32))
+	// The VIP is on gonetpa: announced there, as its MAC.
+	if err := AnnounceAsRoot(vip4); err != nil {
 		t.Fatal(err)
 	}
 	ops := map[uint16]bool{}
@@ -169,7 +180,7 @@ func TestRootAnnounce(t *testing.T) {
 	if !testns.IPv6() {
 		return
 	}
-	if err := AnnounceAsRoot(a.Index, a.HardwareAddr, vip6); err != nil {
+	if err := AnnounceAsRoot(vip6, On("gonetpa"), MAC(a.HardwareAddr)); err != nil {
 		t.Fatal(err)
 	}
 	seen := false

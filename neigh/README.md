@@ -32,8 +32,8 @@ for _, n := range table {
 	fmt.Println(n.Addr, n.MAC, n.Interface, n.State, n.Router)
 }
 
-ifc, _ := net.InterfaceByName("eth0")
-n, ok, err := neigh.Lookup(ifc.Index, netip.MustParseAddr("192.168.1.1"))
+n, ok, err := neigh.Lookup(netip.MustParseAddr("192.168.1.1"))                     // on any interface
+n, ok, err = neigh.Lookup(netip.MustParseAddr("192.168.1.1"), neigh.On("eth0"))    // on eth0 only
 ```
 
 A `Neighbour` has its `Addr` (a link-local IPv6 address carries its interface as zone), its `MAC` (`nil` while unresolved or failed), the interface's `Index` and name (`Interface`), its `State`, and `Router` (an IPv6 neighbour that announced itself as a router).
@@ -53,37 +53,43 @@ if ok {
 
 `Resolve` sends one empty UDP datagram to the address's discard port (9), which nothing has to answer. The system resolves the address to send it, and `Resolve` returns the entry once it is usable. `ok` is false if it did not resolve in time: no one on the link has the address, or the address is not on a network this machine is on (the system resolves the router for those). A link-local IPv6 address needs its zone (`fe80::1%eth0`).
 
-## Pinning (Linux, root)
+## Pinning, announcing and probing (Linux, root)
+
+The address is all these need. The interface is the one that has the address, or else the one the system sends to it through (found by connecting a UDP socket, which sends nothing); its MAC and, for IPv6 probes, one of its IPv6 addresses (a global one, else its link-local one) are used. Options override what is worked out:
+
+| Option | Overrides |
+| --- | --- |
+| `neigh.On("eth0")` | the interface. A link-local address's zone (`fe80::1%eth0`) says it too |
+| `neigh.MAC(mac)` | the hardware address announced, or probed from |
+| `neigh.Source(addr)` | where IPv6 probes come from (IPv4 probes come from 0.0.0.0, RFC 5227) |
 
 ```go
 mac, _ := net.ParseMAC("52:54:00:00:00:21")
-err := neigh.PinAsRoot(ifc.Index, netip.MustParseAddr("192.0.2.21"), mac) // permanent: nothing on the link changes it
-err = neigh.UnpinAsRoot(ifc.Index, netip.MustParseAddr("192.0.2.21"))      // syscall.ENOENT if there is none
-```
+err := neigh.PinAsRoot(netip.MustParseAddr("192.168.1.21"), mac) // permanent: nothing on the link changes it
+err = neigh.UnpinAsRoot(netip.MustParseAddr("192.168.1.21"))      // syscall.ENOENT if there is none
 
-## Announcing and probing (Linux, root)
-
-```go
 vip := netip.MustParseAddr("192.0.2.10")
 
-// Before taking an address: does anyone on the link have it? IPv4 probes come
-// from 0.0.0.0 (RFC 5227); IPv6 solicitations from src, this machine's
-// address on the interface.
-who, taken, err := neigh.ProbeAsRoot(ifc.Index, ifc.HardwareAddr, src6, vip, time.Second)
+// Before taking an address: does anyone on the link have it?
+who, taken, err := neigh.ProbeAsRoot(vip, time.Second)
 if taken {
 	return fmt.Errorf("%s is in use by %v", vip, who)
 }
 
-// Many at once, IPv4 and IPv6 together; the map holds those answered for.
-answered, err := neigh.ProbeAllAsRoot(ifc.Index, ifc.HardwareAddr, src6, vips, time.Second)
+// Many at once, IPv4 and IPv6 and different interfaces together; the map
+// holds those answered for.
+answered, err := neigh.ProbeAllAsRoot(vips, time.Second)
 
 // After taking it: tell the link (gratuitous ARP request and reply; for IPv6
 // an unsolicited, overriding Neighbor Advertisement to all nodes). Repeat a
 // few times, a second or so apart: switches and hosts miss single packets.
-err = neigh.AnnounceAsRoot(ifc.Index, ifc.HardwareAddr, vip)
+err = neigh.AnnounceAsRoot(vip)                      // sent where vip is, as that interface's MAC
+err = neigh.AnnounceAsRoot(vip, neigh.On("eth0"))    // a VIP held on a dummy, announced on eth0
 ```
 
-The probes ask again a third of the way through the wait, because one lost question or answer must not make an address look free. They return early once every address has been answered for. IPv4 and IPv6 are asked at the same time, so addresses that go unanswered in one family do not use up the other's wait. Answers from the interface's own hardware address are ignored. An IPv6 answer that gives no hardware address counts as answered, with a `nil` address.
+When no interface can be worked out (an address only loopback leads to, say), the error asks for `neigh.On`.
+
+The probes ask again a third of the way through the wait, because one lost question or answer must not make an address look free. They return early once every address has been answered for. Each family on each interface is asked at the same time, so addresses that go unanswered in one do not use up the others' wait. Answers from the probing hardware address are ignored. An IPv6 answer that gives no hardware address counts as answered, with a `nil` address.
 
 ## Tests
 

@@ -60,3 +60,20 @@ func TestUnsupportedElsewhere(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaults(t *testing.T) {
+	s := Service{Addr: netip.MustParseAddr("::ffff:192.0.2.10"), Port: 80}.norm()
+	if s.Protocol != TCP || s.Addr != netip.MustParseAddr("192.0.2.10") || s.Key() != "tcp/192.0.2.10:80" {
+		t.Errorf("service %+v %s", s, s.Key())
+	}
+	d := Dest{Addr: netip.MustParseAddr("10.0.0.21")}
+	if a := d.norm(s, true); a.Port != 80 || a.Weight != 1 || a.Forward != DirectRoute {
+		t.Errorf("added %+v", a)
+	}
+	if u := d.norm(s, false); u.Weight != 0 || u.Port != 80 {
+		t.Errorf("updated %+v: weight 0 drains", u)
+	}
+	if k := (Service{Addr: netip.MustParseAddr("192.0.2.10"), Port: 53, Protocol: UDP}).Key(); k != "udp/192.0.2.10:53" {
+		t.Error(k)
+	}
+}

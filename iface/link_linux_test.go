@@ -14,65 +14,91 @@ import (
 
 func TestRootDummyUpDownAndDelete(t *testing.T) {
 	testns.Enter(t)
-	if err := AddDummyAsRoot("gonet0", NoARP); err != nil {
+	l, err := AddDummyAsRoot("gonet0", NoARP)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := AddDummyAsRoot("gonet0"); !errors.Is(err, syscall.EEXIST) {
+	if l.Name != "gonet0" || l.Kind != "dummy" || l.Index <= 0 || l.Flags&net.FlagUp == 0 {
+		t.Fatalf("returned %+v", l)
+	}
+	if _, err := AddDummyAsRoot("gonet0"); !errors.Is(err, syscall.EEXIST) {
 		t.Errorf("the same name again: %v, want EEXIST", err)
 	}
-	l, err := ByName("gonet0")
-	if err != nil || l.Kind != "dummy" || l.Flags&net.FlagUp == 0 {
-		t.Fatalf("%+v %v", l, err)
-	}
 	ifc, _ := net.InterfaceByName("gonet0")
-	if ifc.Flags&net.FlagUp == 0 {
-		t.Error("not up")
+	if ifc.Index != l.Index || ifc.Flags&net.FlagUp == 0 {
+		t.Errorf("the system's view %+v", ifc)
 	}
-	if err := SetUpAsRoot(l.Index, false); err != nil {
+	if err := SetUpAsRoot("gonet0", false); err != nil {
 		t.Fatal(err)
 	}
 	if l, _ := ByName("gonet0"); l.Flags&net.FlagUp != 0 {
 		t.Error("still up")
 	}
-	if err := AddDummyAsRoot("gonetd", Down); err != nil {
-		t.Fatal(err)
+	if l, err := AddDummyAsRoot("gonetd", Down); err != nil || l.Flags&net.FlagUp != 0 {
+		t.Errorf("created %+v %v, want down", l, err)
 	}
-	if l, _ := ByName("gonetd"); l.Flags&net.FlagUp != 0 {
-		t.Error("created up although Down")
-	}
-	if err := DeleteAsRoot(l.Index); err != nil {
+	if err := DeleteAsRoot("gonet0"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ByName("gonet0"); !errors.Is(err, syscall.ENODEV) {
 		t.Errorf("deleted, still there: %v", err)
 	}
+	if err := DeleteAsRoot("gonet0"); err == nil {
+		t.Error("deleted twice")
+	}
+}
+
+func TestRootIndexOrTheNextFreeOne(t *testing.T) {
+	testns.Enter(t)
+	l, err := AddDummyAsRoot("gonetx", Index(4242))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Index != 4242 {
+		t.Errorf("asked for 4242, got %d", l.Index)
+	}
+	if _, err := AddDummyAsRoot("gonety", Index(4242)); !errors.Is(err, syscall.EEXIST) && !errors.Is(err, syscall.EBUSY) {
+		t.Errorf("a taken index: %v, want EEXIST or EBUSY", err)
+	}
+	next, err := AddDummyAsRoot("gonetz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Index <= 0 || next.Index == 4242 {
+		t.Errorf("the next free index: %d", next.Index)
+	}
+	if _, err := AddDummyAsRoot("goneti", Index(-1)); err == nil {
+		t.Error("a negative index")
+	}
+	a, err := AddVethAsRoot("gonetq", Index(5000), PeerIndex(5001))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := ByName("gonetqp")
+	if a.Index != 5000 || b.Index != 5001 {
+		t.Errorf("veth %d and peer %d, want 5000 and 5001", a.Index, b.Index)
+	}
 }
 
 func TestRootIPIPTunnels(t *testing.T) {
 	testns.Enter(t)
-	if err := AddIPIPExternalAsRoot("gonett"); err != nil {
-		t.Fatal(err)
-	}
-	if l, err := ByName("gonett"); err != nil || l.Kind != "ipip" || l.Flags&net.FlagUp == 0 {
+	if l, err := AddIPIPExternalAsRoot("gonett"); err != nil || l.Kind != "ipip" || l.Flags&net.FlagUp == 0 {
 		t.Errorf("external tunnel %+v %v", l, err)
 	}
-	if err := AddIPIPAsRoot("gonetp", IPIP{Local: netip.MustParseAddr("198.18.0.1"), Remote: netip.MustParseAddr("198.18.0.2"), TTL: 64}); err != nil {
-		t.Fatal(err)
-	}
-	if l, err := ByName("gonetp"); err != nil || l.Kind != "ipip" {
+	if l, err := AddIPIPAsRoot("gonetp", netip.MustParseAddr("198.18.0.2"), LocalEnd(netip.MustParseAddr("198.18.0.1")), TTL(64)); err != nil || l.Kind != "ipip" {
 		t.Errorf("point-to-point tunnel %+v %v", l, err)
 	}
-	if err := AddIPIPAsRoot("gonet6", IPIP{Remote: netip.MustParseAddr("2001:db8::1")}); err == nil {
+	if l, err := AddIPIPAsRoot("gonetr", netip.MustParseAddr("198.18.0.3")); err != nil || l.Kind != "ipip" {
+		t.Errorf("a tunnel given only its far end %+v %v", l, err)
+	}
+	if _, err := AddIPIPAsRoot("gonet6", netip.MustParseAddr("2001:db8::1")); err == nil {
 		t.Error("an IPv6 end")
 	}
 }
 
 func TestRootVethMTUAndHardwareAddr(t *testing.T) {
 	testns.Enter(t)
-	if err := AddVethAsRoot("gonetva", "gonetvb"); err != nil {
-		t.Fatal(err)
-	}
-	a, err := ByName("gonetva")
+	a, err := AddVethAsRoot("gonetva", Peer("gonetvb"))
 	if err != nil || a.Kind != "veth" || a.Flags&net.FlagUp == 0 {
 		t.Fatalf("veth %+v %v", a, err)
 	}
@@ -80,30 +106,31 @@ func TestRootVethMTUAndHardwareAddr(t *testing.T) {
 	if err != nil || b.Kind != "veth" || b.Flags&net.FlagUp == 0 {
 		t.Fatalf("peer %+v %v", b, err)
 	}
-	if err := SetMTUAsRoot(a.Index, 1400); err != nil {
+	if err := SetMTUAsRoot("gonetva", 1400); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetMTUAsRoot(a.Index, 1); !errors.Is(err, syscall.EINVAL) {
+	if err := SetMTUAsRoot("gonetva", 1); !errors.Is(err, syscall.EINVAL) {
 		t.Errorf("an MTU of 1: %v, want EINVAL", err)
 	}
 	mac, _ := net.ParseMAC("52:54:00:12:34:56")
-	if err := SetHardwareAddrAsRoot(a.Index, mac); err != nil {
+	if err := SetHardwareAddrAsRoot("gonetva", mac); err != nil {
 		t.Fatal(err)
 	}
 	if a, _ := ByName("gonetva"); a.MTU != 1400 || a.HardwareAddr.String() != mac.String() {
 		t.Errorf("after setting: %+v", a)
 	}
 	// Removing one end removes the pair.
-	if err := DeleteAsRoot(a.Index); err != nil {
+	if err := DeleteAsRoot("gonetva"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ByName("gonetvb"); !errors.Is(err, syscall.ENODEV) {
 		t.Errorf("the peer outlived its pair: %v", err)
 	}
-	if err := AddVethAsRoot("gonetna", "gonetnb", NoARP, Down); err != nil {
+	// No peer named: name + "p".
+	if _, err := AddVethAsRoot("gonetna", NoARP, Down); err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []string{"gonetna", "gonetnb"} {
+	for _, n := range []string{"gonetna", "gonetnap"} {
 		ifc, _ := net.InterfaceByName(n)
 		if l, _ := ByName(n); l.Flags&net.FlagUp != 0 || ifc == nil {
 			t.Errorf("%s: %+v, want down", n, l)

@@ -13,22 +13,24 @@ import (
 
 var errChanges = fmt.Errorf("addr: adding and removing addresses is supported on Linux only, not on %s: %w", runtime.GOOS, errors.ErrUnsupported)
 
+var errNotHere = errChanges
+
 // AddAsRoot is supported on Linux only.
-func AddAsRoot(int, netip.Prefix, Options) error { return errChanges }
+func AddAsRoot(netip.Prefix, ...Option) error { return errChanges }
 
 // PutAsRoot is supported on Linux only.
-func PutAsRoot(int, netip.Prefix, Options, time.Duration) error { return errChanges }
+func PutAsRoot(netip.Prefix, time.Duration, ...Option) error { return errChanges }
 
 // PutAllAsRoot is supported on Linux only.
-func PutAllAsRoot([]Lease, time.Duration) (map[netip.Addr]error, error) {
+func PutAllAsRoot([]netip.Prefix, time.Duration, ...Option) (map[netip.Addr]error, error) {
 	return map[netip.Addr]error{}, errChanges
 }
 
 // DeleteAsRoot is supported on Linux only.
-func DeleteAsRoot(int, netip.Prefix) error { return errChanges }
+func DeleteAsRoot(netip.Addr, ...Option) error { return errChanges }
 
 // List returns every address of every interface, as the standard library sees
-// them: index and prefix only.
+// them: interface and prefix only.
 func List() ([]Addr, error) {
 	ifcs, err := net.Interfaces()
 	if err != nil {
@@ -50,7 +52,7 @@ func List() ([]Addr, error) {
 				continue
 			}
 			bits, _ := n.Mask.Size()
-			out = append(out, Addr{Index: ifc.Index, Prefix: netip.PrefixFrom(ip.Unmap(), bits)})
+			out = append(out, Addr{Index: ifc.Index, Interface: ifc.Name, Prefix: netip.PrefixFrom(ip.Unmap(), bits)})
 		}
 	}
 	return out, nil

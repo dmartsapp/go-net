@@ -115,10 +115,11 @@ func isBroadcastMAC(b []byte) bool {
 var limitedBroadcast = netip.AddrFrom4([4]byte{255, 255, 255, 255})
 
 // find is the entry for ip on the interface among table.
+// find is ip's entry on the interface with index, or on any when index is 0.
 func find(table []Neighbour, index int, ip netip.Addr) (Neighbour, bool) {
 	ip = ip.Unmap().WithZone("")
 	for _, n := range table {
-		if n.Index == index && n.Addr.Unmap().WithZone("") == ip {
+		if (index == 0 || n.Index == index) && n.Addr.Unmap().WithZone("") == ip {
 			return n, true
 		}
 	}

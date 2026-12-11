@@ -12,21 +12,18 @@ import (
 
 var errChanges = fmt.Errorf("neigh: changing the neighbour table and talking to the link are supported on Linux only, not on %s: %w", runtime.GOOS, errors.ErrUnsupported)
 
-// Lookup is the entry for ip on the interface, if Table has one.
-func Lookup(index int, ip netip.Addr) (Neighbour, bool, error) {
-	table, err := Table()
-	if err != nil {
-		return Neighbour{}, false, err
-	}
-	n, ok := find(table, index, ip)
-	return n, ok, nil
-}
+func entries() ([]Neighbour, error) { return Table() }
 
 // PinAsRoot is supported on Linux only.
-func PinAsRoot(int, netip.Addr, net.HardwareAddr) error { return errChanges }
+func PinAsRoot(netip.Addr, net.HardwareAddr, ...Option) error { return errChanges }
 
 // UnpinAsRoot is supported on Linux only.
-func UnpinAsRoot(int, netip.Addr) error { return errChanges }
+func UnpinAsRoot(netip.Addr, ...Option) error { return errChanges }
 
 // AnnounceAsRoot is supported on Linux only.
-func AnnounceAsRoot(int, net.HardwareAddr, netip.Addr) error { return errChanges }
+func AnnounceAsRoot(ip netip.Addr, _ ...Option) error {
+	if !ip.IsValid() {
+		return errInvalid
+	}
+	return errChanges
+}

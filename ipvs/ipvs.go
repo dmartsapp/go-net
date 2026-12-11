@@ -12,11 +12,13 @@
 //	if err != nil {
 //		return err
 //	}
-//	web := ipvs.Service{Addr: netip.MustParseAddr("192.0.2.10"), Protocol: ipvs.TCP, Port: 80, Scheduler: "wrr"}
+//	// TCP, the kernel's scheduler (wlc); Protocol and Scheduler say otherwise.
+//	web := ipvs.Service{Addr: netip.MustParseAddr("192.0.2.10"), Port: 80}
 //	if err := c.AddService(web); err != nil {
 //		return err
 //	}
-//	err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.21"), Port: 80, Weight: 1})
+//	// Port 80 (the service's), weight 1, direct routing.
+//	err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.21")})
 package ipvs
 
 import (
@@ -60,10 +62,11 @@ func ProtoName(n uint16) string {
 	return fmt.Sprint(n)
 }
 
-// Service is a virtual service: an address, a protocol and a port.
+// Service is a virtual service: an address, a protocol and a port. Only Addr
+// and Port are needed; the rest have defaults.
 type Service struct {
 	Addr      netip.Addr
-	Protocol  uint16
+	Protocol  uint16 // TCP, UDP or SCTP; 0 is TCP
 	Port      uint16
 	Scheduler string // rr, wrr, lc, wlc, sh, mh, ...; "" is the kernel's default (wlc)
 	// Persistence sends a client's connections to the same destination while
@@ -73,7 +76,17 @@ type Service struct {
 
 // Key is what identifies a service, as "tcp/192.0.2.10:80".
 func (s Service) Key() string {
+	s = s.norm()
 	return fmt.Sprintf("%s/%s", ProtoName(s.Protocol), netip.AddrPortFrom(s.Addr, s.Port))
+}
+
+// norm is s with its defaults filled in.
+func (s Service) norm() Service {
+	if s.Protocol == 0 {
+		s.Protocol = TCP
+	}
+	s.Addr = s.Addr.Unmap()
+	return s
 }
 
 // Method is how a destination is reached.
@@ -105,13 +118,29 @@ func (m Method) String() string {
 	return fmt.Sprintf("method(%d)", uint8(m))
 }
 
-// Dest is a destination - a backend - of a service.
+// Dest is a destination - a backend - of a service. Only Addr is needed; the
+// rest have defaults.
 type Dest struct {
-	Addr    netip.Addr
-	Port    uint16
-	Weight  uint32 // 0 takes no new connections; existing ones go on
-	Forward Method
-	Stats   Stats // filled in by Dests
+	Addr netip.Addr
+	Port uint16 // 0 is the service's port
+	// Weight is its share of new connections. AddDest takes 0 as 1; with
+	// UpdateDest, 0 drains it: no new connections, existing ones go on.
+	Weight  uint32
+	Forward Method // DirectRoute unless said
+	Stats   Stats  // filled in by Dests
+}
+
+// norm is d with its defaults filled in, for service s; adding takes weight 0
+// as 1.
+func (d Dest) norm(s Service, adding bool) Dest {
+	if d.Port == 0 {
+		d.Port = s.Port
+	}
+	if adding && d.Weight == 0 {
+		d.Weight = 1
+	}
+	d.Addr = d.Addr.Unmap()
+	return d
 }
 
 // Stats are what IPVS counted for a destination.

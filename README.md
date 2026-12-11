@@ -8,6 +8,8 @@ Each directory is a **Go module of its own**, so import only the one you need. E
 
 **Root is in the name.** A function that needs root or administrator rights ends in **`AsRoot`** (`iface.AddVethAsRoot`, `addr.PutAsRoot`, `ipvs.OpenAsRoot`, ...), and only those do. Everything else works as any user. Where a task can be done either way, there is a function for each: `neigh.Resolve` finds who has an address as any user, and `neigh.ProbeAsRoot` asks the link directly.
 
+**Only what is needed.** A function asks for what it cannot work out and nothing more; the rest are options with defaults. An address finds its own interface (the one that has it, or the one on its network), a neighbour probe finds the interface, MAC and source from the route to the address, an interface gets the next free index, an IPVS destination takes the service's port. `addr.On("eth0")`, `iface.Index(4242)`, `neigh.MAC(mac)` and the like are there for when the default is not what you want.
+
 ### Checks (any user, every system)
 
 | Module | Import path | What it does | Behind shint's | Depends on |
@@ -68,33 +70,37 @@ results, err := c.Run(ctx, netip.AddrPortFrom(addrs[0], 443))
 fmt.Println(telnet.Summarize(results))
 ```
 
-A load balancer's director, as root on Linux:
+A load balancer's director, as root on Linux. Each call takes only what it must; the interface, MAC, source address, protocol, port and weight are worked out or defaulted:
 
 ```go
 vip := netip.MustParseAddr("192.0.2.10")
-eth0, _ := net.InterfaceByName("eth0")
 
-// Is the VIP free? Ask the link, not the cache.
-if who, taken, _ := neigh.ProbeAsRoot(eth0.Index, eth0.HardwareAddr, netip.Addr{}, vip, time.Second); taken {
+// Is the VIP free? Ask the link, not the cache - on the interface that
+// leads to it, from that interface's MAC.
+if who, taken, _ := neigh.ProbeAsRoot(vip, time.Second); taken {
 	return fmt.Errorf("%s is in use by %v", vip, who)
 }
 // Hold it as a lease: if this program dies, the VIP goes with it.
+hold := func() error { return addr.PutAsRoot(netip.PrefixFrom(vip, 32), 10*time.Second, addr.On("eth0")) }
+if err := hold(); err != nil {
+	return err
+}
 go func() {
 	for range time.Tick(3 * time.Second) {
-		_ = addr.PutAsRoot(eth0.Index, netip.PrefixFrom(vip, 32), addr.Options{}, 10*time.Second)
+		_ = hold()
 	}
 }()
-_ = neigh.AnnounceAsRoot(eth0.Index, eth0.HardwareAddr, vip) // tell the link
+_ = neigh.AnnounceAsRoot(vip) // tell the link, from eth0, where the VIP is
 
-// Balance port 80 over two backends.
+// Balance port 80 over two backends, by IP-in-IP.
 c, err := ipvs.OpenAsRoot()
 if err != nil {
 	return err
 }
-web := ipvs.Service{Addr: vip, Protocol: ipvs.TCP, Port: 80, Scheduler: "wrr"}
+web := ipvs.Service{Addr: vip, Port: 80} // TCP
 _ = c.AddService(web)
-_ = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.21"), Port: 80, Weight: 1, Forward: ipvs.Tunnel})
-_ = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.22"), Port: 80, Weight: 1, Forward: ipvs.Tunnel})
+_ = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.21"), Forward: ipvs.Tunnel}) // port 80, weight 1
+_ = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.22"), Forward: ipvs.Tunnel})
 // On each backend: iface.AddIPIPExternalAsRoot("tunl1"), and the VIP on a NOARP dummy.
 ```
 
@@ -118,14 +124,14 @@ go run ./route match 1.1.1.1
 go run ./neigh table
 go run ./neigh resolve 192.168.1.1
 
-sudo go run ./iface add-dummy vip0 noarp
-sudo go run ./iface plumb vip0 192.0.2.10/32 10s       # an address with a timeout, renewed until Ctrl+C
+sudo go run ./iface add-dummy vip0 noarp                  # up, the next free index
+sudo go run ./iface plumb 192.0.2.10/32 10s on=vip0       # an address with a timeout, renewed until Ctrl+C
 sudo go run ./route add 10.99.0.0/16 via 192.0.2.254 dev eth0
-sudo go run ./neigh probe eth0 192.0.2.10 2001:db8::10
-sudo go run ./ipvs add-service tcp 192.0.2.10 80 wrr
+sudo go run ./neigh probe 192.0.2.10 2001:db8::10
+sudo go run ./ipvs add-service 192.0.2.10:80 sched=wrr
 ```
 
-`bash examples/check-linux.sh` runs every command of the iface, addr, route, neigh, ipvs and netlink examples in a network namespace of its own, as root through sudo, and checks each result (91 checks). Run as any user with `NOSUDO=1 unshare -r -n bash examples/check-linux.sh`, it does everything but IPVS.
+`bash examples/check-linux.sh` runs every command of the iface, addr, route, neigh, ipvs and netlink examples in a network namespace of its own, as root through sudo, and checks each result (112 checks). Run as any user with `NOSUDO=1 unshare -r -n bash examples/check-linux.sh`, it does everything but IPVS.
 
 ## Versions
 

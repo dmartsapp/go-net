@@ -1,14 +1,19 @@
 // Command ipvs shows the ipvs module: programming Linux's in-kernel load
 // balancer, as root. Every command needs the ip_vs module (modprobe ip_vs).
 //
-//	sudo go run ./ipvs add-service tcp 192.0.2.10 80 wrr
-//	sudo go run ./ipvs add-dest tcp 192.0.2.10 80 10.0.0.21 80 3 route
-//	sudo go run ./ipvs add-dest tcp 192.0.2.10 80 10.0.0.22 80 1 tunnel
-//	sudo go run ./ipvs update-dest tcp 192.0.2.10 80 10.0.0.21 80 0 route
-//	sudo go run ./ipvs update-service tcp 192.0.2.10 80 rr 300s
+// A service is VIP:PORT - TCP and the kernel's scheduler unless proto= and
+// sched= say; a destination is an address - the service's port, weight 1 and
+// direct routing unless ADDR:PORT, weight= and via= say.
+//
+//	sudo go run ./ipvs add-service 192.0.2.10:80
+//	sudo go run ./ipvs add-service 192.0.2.10:53 proto=udp sched=sh persist=300s
+//	sudo go run ./ipvs add-dest 192.0.2.10:80 10.0.0.21
+//	sudo go run ./ipvs add-dest 192.0.2.10:80 10.0.0.22:8080 weight=3 via=tunnel
+//	sudo go run ./ipvs update-dest 192.0.2.10:80 10.0.0.21 weight=0       # drain
+//	sudo go run ./ipvs update-service 192.0.2.10:80 sched=rr
 //	sudo go run ./ipvs list
-//	sudo go run ./ipvs del-dest tcp 192.0.2.10 80 10.0.0.22 80
-//	sudo go run ./ipvs del-service tcp 192.0.2.10 80
+//	sudo go run ./ipvs del-dest 192.0.2.10:80 10.0.0.22:8080
+//	sudo go run ./ipvs del-service 192.0.2.10:80
 //	sudo go run ./ipvs start-sync master eth0 42
 //	sudo go run ./ipvs daemons
 //	sudo go run ./ipvs stop-sync master
@@ -20,6 +25,7 @@ import (
 	"net/netip"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dmartsapp/go-net/ipvs"
@@ -29,7 +35,7 @@ func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
-	args := os.Args[2:]
+	args, opts := split(os.Args[2:])
 	c, err := ipvs.OpenAsRoot()
 	if err != nil {
 		die(err)
@@ -55,40 +61,25 @@ func main() {
 			}
 		}
 	case "add-service", "update-service":
-		need(args, 3)
-		s := service(args)
-		if len(args) > 3 {
-			s.Scheduler = args[3]
-		}
-		if len(args) > 4 {
-			s.Persistence, _ = time.ParseDuration(args[4])
-		}
+		need(args, 1)
 		if os.Args[1] == "add-service" {
-			err = c.AddService(s)
+			err = c.AddService(service(args[0], opts))
 		} else {
-			err = c.UpdateService(s)
+			err = c.UpdateService(service(args[0], opts))
 		}
 	case "del-service":
-		need(args, 3)
-		err = c.DelService(service(args))
+		need(args, 1)
+		err = c.DelService(service(args[0], opts))
 	case "add-dest", "update-dest", "del-dest":
-		need(args, 5)
-		port, _ := strconv.Atoi(args[4])
-		d := ipvs.Dest{Addr: netip.MustParseAddr(args[3]), Port: uint16(port)}
-		if len(args) > 5 {
-			w, _ := strconv.Atoi(args[5])
-			d.Weight = uint32(w)
-		}
-		if len(args) > 6 {
-			d.Forward = method(args[6])
-		}
+		need(args, 2)
+		s, d := service(args[0], opts), dest(args[1], opts)
 		switch os.Args[1] {
 		case "add-dest":
-			err = c.AddDest(service(args), d)
+			err = c.AddDest(s, d)
 		case "update-dest":
-			err = c.UpdateDest(service(args), d)
+			err = c.UpdateDest(s, d)
 		default:
-			err = c.DelDest(service(args), d)
+			err = c.DelDest(s, d)
 		}
 	case "flush":
 		err = c.Flush()
@@ -114,13 +105,55 @@ func main() {
 	}
 }
 
-func service(args []string) ipvs.Service {
-	proto, err := ipvs.ProtoNumber(args[0])
-	if err != nil {
-		die(err)
+// split separates the key=value options from the other arguments.
+func split(words []string) (args []string, opts map[string]string) {
+	opts = map[string]string{}
+	for _, w := range words {
+		if k, v, ok := strings.Cut(w, "="); ok {
+			opts[k] = v
+		} else {
+			args = append(args, w)
+		}
 	}
-	port, _ := strconv.Atoi(args[2])
-	return ipvs.Service{Protocol: proto, Addr: netip.MustParseAddr(args[1]), Port: uint16(port)}
+	return args, opts
+}
+
+// service is VIP:PORT, with proto=, sched= and persist= if given.
+func service(vipPort string, opts map[string]string) ipvs.Service {
+	ap, err := netip.ParseAddrPort(vipPort)
+	if err != nil {
+		die(fmt.Errorf("%q: a service is VIP:PORT ([v6]:PORT): %w", vipPort, err))
+	}
+	s := ipvs.Service{Addr: ap.Addr(), Port: ap.Port(), Scheduler: opts["sched"]}
+	if p, ok := opts["proto"]; ok {
+		if s.Protocol, err = ipvs.ProtoNumber(p); err != nil {
+			die(err)
+		}
+	}
+	if p, ok := opts["persist"]; ok {
+		if s.Persistence, err = time.ParseDuration(p); err != nil {
+			die(err)
+		}
+	}
+	return s
+}
+
+// dest is ADDR or ADDR:PORT, with weight= and via= if given.
+func dest(a string, opts map[string]string) ipvs.Dest {
+	var d ipvs.Dest
+	if ap, err := netip.ParseAddrPort(a); err == nil {
+		d.Addr, d.Port = ap.Addr(), ap.Port()
+	} else {
+		d.Addr = netip.MustParseAddr(a)
+	}
+	if w, ok := opts["weight"]; ok {
+		n, _ := strconv.Atoi(w)
+		d.Weight = uint32(n)
+	}
+	if v, ok := opts["via"]; ok {
+		d.Forward = method(v)
+	}
+	return d
 }
 
 func method(s string) ipvs.Method {
@@ -143,8 +176,8 @@ func need(args []string, n int) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: ipvs list | add-service|update-service PROTO VIP PORT [SCHED [PERSISTENCE]] | del-service PROTO VIP PORT |\n"+
-		"       add-dest|update-dest PROTO VIP PORT ADDR PORT [WEIGHT [route|tunnel|masquerade]] | del-dest PROTO VIP PORT ADDR PORT |\n"+
+	fmt.Fprintln(os.Stderr, "usage: ipvs list | add-service|update-service|del-service VIP:PORT [proto=P sched=S persist=D] |\n"+
+		"       add-dest|update-dest|del-dest VIP:PORT ADDR[:PORT] [weight=N via=route|tunnel|masquerade] [proto=P] |\n"+
 		"       flush | start-sync master|backup IFACE ID | stop-sync master|backup | daemons")
 	os.Exit(2)
 }

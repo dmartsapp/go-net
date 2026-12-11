@@ -46,22 +46,14 @@ func Resolve(ip netip.Addr, wait time.Duration) (Neighbour, bool, error) {
 	}
 }
 
-// lookupAny is Lookup on the interface, or - when it is not known - on any.
+// lookupAny is ip's entry on the interface with index, or on any when 0.
 func lookupAny(index int, ip netip.Addr) (Neighbour, bool, error) {
-	if index != 0 {
-		return Lookup(index, ip)
-	}
-	table, err := Table()
+	all, err := entries()
 	if err != nil {
 		return Neighbour{}, false, err
 	}
-	want := ip.WithZone("")
-	for _, n := range table {
-		if n.Addr.Unmap().WithZone("") == want {
-			return n, true, nil
-		}
-	}
-	return Neighbour{}, false, nil
+	n, ok := find(all, index, ip)
+	return n, ok, nil
 }
 
 // indexOf is the index of the interface that has the local address, or of the

@@ -40,12 +40,11 @@ func Table() ([]Neighbour, error) {
 	return out, nil
 }
 
-// Lookup is the entry for ip on the interface, if there is one - any entry,
-// NOARP ones included.
-func Lookup(index int, ip netip.Addr) (Neighbour, bool, error) {
+// entries is every entry, NOARP ones included.
+func entries() ([]Neighbour, error) {
 	msgs, err := dump()
 	if err != nil {
-		return Neighbour{}, false, fmt.Errorf("neigh: reading the neighbour table: %w", err)
+		return nil, fmt.Errorf("neigh: reading the neighbour table: %w", err)
 	}
 	ns := names()
 	var all []Neighbour
@@ -57,8 +56,7 @@ func Lookup(index int, ip netip.Addr) (Neighbour, bool, error) {
 			all = append(all, n)
 		}
 	}
-	n, ok := find(all, index, ip)
-	return n, ok, nil
+	return all, nil
 }
 
 func ndmsg(index int, ip netip.Addr, state State) []byte {
@@ -72,25 +70,38 @@ func ndmsg(index int, ip netip.Addr, state State) []byte {
 	return b
 }
 
-// PinAsRoot makes ip's entry on the interface mac, permanently: nothing on the
-// network can change it by answering ARP or neighbour discovery. It replaces
-// an entry that is there.
+// PinAsRoot makes ip's entry mac, permanently: nothing on the network can
+// change it by answering ARP or neighbour discovery. It replaces an entry that
+// is there. The interface is the one the system sends to ip through, unless
+// On says.
 // It needs root (CAP_NET_ADMIN).
-func PinAsRoot(index int, ip netip.Addr, mac net.HardwareAddr) error {
-	ip = ip.Unmap()
-	b := ndmsg(index, ip, Permanent)
+func PinAsRoot(ip netip.Addr, mac net.HardwareAddr, opts ...Option) error {
+	ifc, err := link(ip, options(opts).on)
+	if err != nil {
+		return err
+	}
+	ip = ip.Unmap().WithZone("")
+	b := ndmsg(ifc.Index, ip, Permanent)
 	b = netlink.AppendAttr(b, ndaDst, ip.AsSlice())
 	b = netlink.AppendAttr(b, ndaLLAddr, mac)
-	_, err := netlink.Execute(netlink.Route, netlink.Request{Type: syscall.RTM_NEWNEIGH, Flags: netlink.FlagAck | netlink.FlagCreate | netlink.FlagReplace, Body: b})
+	_, err = netlink.Execute(netlink.Route, netlink.Request{Type: syscall.RTM_NEWNEIGH, Flags: netlink.FlagAck | netlink.FlagCreate | netlink.FlagReplace, Body: b})
 	return err
 }
 
-// UnpinAsRoot removes ip's entry on the interface (syscall.ENOENT if there is none);
-// the kernel learns it again as it needs it.
+// UnpinAsRoot removes ip's entry (syscall.ENOENT if there is none), on the
+// interface On names or wherever it is; the kernel learns it again as it
+// needs it.
 // It needs root (CAP_NET_ADMIN).
-func UnpinAsRoot(index int, ip netip.Addr) error {
-	ip = ip.Unmap()
-	b := netlink.AppendAttr(ndmsg(index, ip, 0), ndaDst, ip.AsSlice())
-	_, err := netlink.Execute(netlink.Route, netlink.Request{Type: syscall.RTM_DELNEIGH, Flags: netlink.FlagAck, Body: b})
+func UnpinAsRoot(ip netip.Addr, opts ...Option) error {
+	n, ok, err := Lookup(ip, opts...)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return syscall.ENOENT
+	}
+	ip = ip.Unmap().WithZone("")
+	b := netlink.AppendAttr(ndmsg(n.Index, ip, 0), ndaDst, ip.AsSlice())
+	_, err = netlink.Execute(netlink.Route, netlink.Request{Type: syscall.RTM_DELNEIGH, Flags: netlink.FlagAck, Body: b})
 	return err
 }

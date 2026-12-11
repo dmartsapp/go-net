@@ -81,6 +81,32 @@ func open(t *testing.T) *Conn {
 	return c
 }
 
+// Only an address and a port: TCP, the kernel's scheduler, and a destination
+// on the service's port with weight 1.
+func TestRootDefaults(t *testing.T) {
+	c := open(t)
+	lab := testns.Dummy(t, "gonetdef", false)
+	testns.Addr(t, lab.Index, netip.MustParsePrefix("198.18.9.1/24"))
+	s := Service{Addr: netip.MustParseAddr("198.18.9.20"), Port: 443}
+	if err := c.AddService(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AddDest(s, Dest{Addr: netip.MustParseAddr("198.18.9.21")}); err != nil {
+		t.Fatal(err)
+	}
+	svcs, err := c.Services()
+	if err != nil || len(svcs) != 1 || svcs[0].Protocol != TCP || svcs[0].Scheduler != "wlc" {
+		t.Errorf("services %+v %v", svcs, err)
+	}
+	ds, err := c.Dests(s)
+	if err != nil || len(ds) != 1 || ds[0].Port != 443 || ds[0].Weight != 1 || ds[0].Forward != DirectRoute {
+		t.Errorf("dests %+v %v", ds, err)
+	}
+	if err := c.DelService(s); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRootServicesAndDests(t *testing.T) {
 	c := open(t)
 	// IPVS takes a destination only where the namespace routes to it: a link

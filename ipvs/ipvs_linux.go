@@ -180,12 +180,14 @@ var errMethod = errors.New("ipvs: an unknown forwarding method")
 
 // AddService creates a virtual service (syscall.EEXIST if it is there).
 func (c *Conn) AddService(s Service) error {
+	s = s.norm()
 	_, err := c.g.Do(cmdNewService, false, serviceAttrs(s, true))
 	return wrap("adding the IPVS service "+s.Key(), err)
 }
 
 // UpdateService changes a service's scheduler and persistence.
 func (c *Conn) UpdateService(s Service) error {
+	s = s.norm()
 	_, err := c.g.Do(cmdSetService, false, serviceAttrs(s, true))
 	return wrap("changing the IPVS service "+s.Key(), err)
 }
@@ -193,6 +195,7 @@ func (c *Conn) UpdateService(s Service) error {
 // DelService removes a virtual service, and its destinations. One that is not
 // there is fine.
 func (c *Conn) DelService(s Service) error {
+	s = s.norm()
 	_, err := c.g.Do(cmdDelService, false, serviceAttrs(s, false))
 	if errors.Is(err, syscall.ESRCH) {
 		return nil
@@ -202,6 +205,8 @@ func (c *Conn) DelService(s Service) error {
 
 // AddDest adds a destination to a service (syscall.EEXIST if it is there).
 func (c *Conn) AddDest(s Service, d Dest) error {
+	s = s.norm()
+	d = d.norm(s, true)
 	if d.Forward > Masquerade {
 		return errMethod
 	}
@@ -211,6 +216,8 @@ func (c *Conn) AddDest(s Service, d Dest) error {
 
 // UpdateDest changes a destination's weight and forwarding method.
 func (c *Conn) UpdateDest(s Service, d Dest) error {
+	s = s.norm()
+	d = d.norm(s, false)
 	if d.Forward > Masquerade {
 		return errMethod
 	}
@@ -220,6 +227,8 @@ func (c *Conn) UpdateDest(s Service, d Dest) error {
 
 // DelDest removes a destination from a service. One that is not there is fine.
 func (c *Conn) DelDest(s Service, d Dest) error {
+	s = s.norm()
+	d = d.norm(s, false)
 	_, err := c.g.Do(cmdDelDest, false, append(serviceAttrs(s, false), destAttrs(d)...))
 	if errors.Is(err, syscall.ENOENT) {
 		return nil
@@ -291,6 +300,7 @@ func parseService(b []byte) (Service, bool) {
 
 // Dests lists a service's destinations, with their counters.
 func (c *Conn) Dests(s Service) ([]Dest, error) {
+	s = s.norm()
 	msgs, err := c.g.Do(cmdGetDest, true, serviceAttrs(s, false))
 	if err != nil {
 		return nil, wrap("listing the destinations of "+s.Key(), err)

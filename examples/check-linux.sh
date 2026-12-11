@@ -46,13 +46,20 @@ V6=0
 
 echo "== iface: create every kind, change, list"
 run ./iface up lo
-run ./iface add-dummy vip0 noarp
-run ./iface add-dummy lab0
-run ./iface add-veth va vb
+has "created vip0: index 4242" ./iface add-dummy vip0 noarp index=4242
+has "created lab0: index" ./iface add-dummy lab0
+run ./iface add-veth va peer=vb
+has "created vq: index 500" ./iface add-veth vq index=500 peer-index=501
+has "501	vqp	veth" ./iface list
+run ./iface delete vqp
+lacks "vq	" ./iface list
 run ./iface add-ipip-external tunl1
-run ./iface add-ipip tun0 198.51.100.1 198.51.100.2 64
-run ! ./iface add-ipip tun6 198.51.100.1 2001:db8::2
+run ./iface add-ipip tun0 198.51.100.2 local=198.51.100.1 ttl=64
+run ./iface add-ipip tun1 198.51.100.3
+run ! ./iface add-ipip tun6 2001:db8::2
 run ! ./iface add-dummy vip0
+run ! ./iface add-dummy vip9 index=4242
+run ! ./iface add-dummy vip9 bogus
 run ./iface mtu va 1400
 run ! ./iface mtu va 1
 run ./iface mac va 52:54:00:12:34:56
@@ -64,24 +71,29 @@ run ./iface up vb
 run ./netlink links
 run ./netlink family nlctrl
 
-echo "== addr: add, lease, many leases, remove"
-run ./addr add lab0 198.18.0.1/24
-[ $V6 = 1 ] && run ./addr add lab0 2001:db8:5::1/64
-run ./addr add vip0 192.0.2.10/32
-run ! ./addr add vip0 192.0.2.10/32
-run ./addr put vip0 192.0.2.11/32 2s
-run ./addr put-all vip0 30s 192.0.2.12/32 192.0.2.13/32 192.0.2.14/32
-has "192.0.2.11/32" ./addr list
+echo "== addr: add, lease, many leases, remove - the address is all it needs"
+run ./addr add 198.18.0.1/24 on=lab0
+[ $V6 = 1 ] && run ./addr add 2001:db8:5::1/64 on=lab0
+has "lab0	198.18.0.5/24" sh -c './addr add 198.18.0.5/24 && ./addr list' # on lab0's network: found
+run ./addr delete 198.18.0.5
+run ! ./addr add 192.0.2.10/32 # a /32 on no network, no interface named
+run ./addr add 192.0.2.10/32 on=vip0 label=vip
+has "vip0:vip" ./addr list
+run ! ./addr add 192.0.2.10/32
+run ./addr put 192.0.2.11/32 2s on=vip0
+run ./addr put-all 30s 192.0.2.12/32 192.0.2.13/32 192.0.2.14/32 on=vip0
+run ./addr put-all 30s 192.0.2.12/32 192.0.2.13/32 192.0.2.14/32 # renewed where they are
+has "vip0	192.0.2.11/32" ./addr list
 has "192.0.2.14/32" ./addr list
 run ./iface source lab0 198.18.0.99
 run ./iface find lab0
 sleep 3
 lacks "192.0.2.11/32" ./addr list # the 2 s lease lapsed
-run ./addr delete vip0 192.0.2.10/32
-run ! ./addr delete vip0 192.0.2.10/32
-has "192.0.2.30/32 lapsed" ./iface plumb vip0 192.0.2.30/32 2s 3s # a lease renewed for 3 s, then gone by itself
+run ./addr delete 192.0.2.10
+run ! ./addr delete 192.0.2.10
+has "192.0.2.30/32 lapsed" ./iface plumb 192.0.2.30/32 2s 3s on=vip0 # a lease renewed for 3 s, then gone by itself
 lacks "192.0.2.30/32" ./addr list
-
+has "198.18.0.31/24 lapsed" ./iface plumb 198.18.0.31/24 2s 3s # on lab0's network, no interface named
 echo "== route: add every kind, match, gateway, replace, remove"
 run ./route add 10.99.0.0/16 via 198.18.0.254 dev lab0 metric 50
 run ./route add 0.0.0.0/0 via 198.18.0.254 dev lab0
@@ -102,40 +114,47 @@ run ./route delete 10.99.0.0/16 via 198.18.0.253 dev lab0 metric 50
 run ! ./route delete 10.99.0.0/16 via 198.18.0.253 dev lab0 metric 50
 run ./route delete 10.66.0.0/16 reject
 
-echo "== neigh: pin, look up, unpin; announce, probe and resolve over the veth"
-run ./neigh pin lab0 198.18.0.21 52:54:00:00:00:21
-has "198.18.0.21 dev lab0 lladdr 52:54:00:00:00:21 PERMANENT" ./neigh lookup lab0 198.18.0.21
+echo "== neigh: pin, look up, unpin; announce, probe and resolve over the veth - the address is all it needs"
+run ./neigh pin 198.18.0.21 52:54:00:00:00:21
+has "198.18.0.21 dev lab0 lladdr 52:54:00:00:00:21 PERMANENT" ./neigh lookup 198.18.0.21
+has "198.18.0.21 dev lab0 lladdr" ./neigh lookup 198.18.0.21 on=lab0
+run ! ./neigh lookup 198.18.0.21 on=va
 has "198.18.0.21 dev lab0" ./neigh table
-run ./neigh unpin lab0 198.18.0.21
-run ! ./neigh unpin lab0 198.18.0.21
-run ! ./neigh lookup lab0 198.18.0.21
-run ./addr add va 198.18.9.1/24
-run ./addr add vb 198.18.9.2/24
-run ./neigh announce va 198.18.9.1
-has "198.18.9.77	free" ./neigh probe va 198.18.9.77
+run ./neigh unpin 198.18.0.21
+run ! ./neigh unpin 198.18.0.21
+run ! ./neigh lookup 198.18.0.21
+run ./addr add 198.18.9.1/24 on=va
+run ./addr add 198.18.9.2/24 on=vb
+run ./neigh announce 198.18.9.1
+run ./neigh announce 192.0.2.12 on=va mac=52:54:00:00:00:99
+has "198.18.9.77	free" ./neigh probe 198.18.9.77 on=va
+has "198.18.9.78	free" ./neigh probe 198.18.9.78 on=va mac=52:54:00:00:00:99
 run ! ./neigh resolve 198.18.9.77
-
 echo "== ipvs: as root itself, with ip_vs loaded"
 if ./ipvs flush >/dev/null 2>&1; then
-	run ./ipvs add-service tcp 198.18.0.20 80 wrr
-	run ! ./ipvs add-service tcp 198.18.0.20 80 wrr
-	run ./ipvs add-dest tcp 198.18.0.20 80 198.18.0.21 80 3 route
-	run ./ipvs add-dest tcp 198.18.0.20 80 198.18.0.22 80 1 tunnel
-	run ./ipvs add-dest tcp 198.18.0.20 80 198.18.0.23 8080 1 masquerade
-	run ./ipvs update-dest tcp 198.18.0.20 80 198.18.0.21 80 0 route
-	run ./ipvs update-service tcp 198.18.0.20 80 rr 300s
+	run ./ipvs add-service 198.18.0.20:80 sched=wrr
+	run ! ./ipvs add-service 198.18.0.20:80
+	run ./ipvs add-dest 198.18.0.20:80 198.18.0.21 weight=3
+	run ./ipvs add-dest 198.18.0.20:80 198.18.0.22 via=tunnel
+	run ./ipvs add-dest 198.18.0.20:80 198.18.0.23:8080 via=masquerade
+	run ./ipvs update-dest 198.18.0.20:80 198.18.0.21 weight=0
+	run ./ipvs update-service 198.18.0.20:80 sched=rr persist=300s
 	has "tcp/198.18.0.20:80 rr persistent 5m0s" ./ipvs list
 	has "198.18.0.21:80 route weight 0" ./ipvs list
 	has "198.18.0.22:80 tunnel weight 1" ./ipvs list
 	has "198.18.0.23:8080 masquerade weight 1" ./ipvs list
+	run ./ipvs add-service 198.18.0.20:443
+	run ./ipvs add-dest 198.18.0.20:443 198.18.0.21
+	has "tcp/198.18.0.20:443 wlc" ./ipvs list
+	has "198.18.0.21:443 route weight 1" ./ipvs list
 	if [ $V6 = 1 ]; then
-		run ./ipvs add-service udp 2001:db8:5::20 53 sh
-		run ./ipvs add-dest udp 2001:db8:5::20 53 2001:db8:5::21 53 1 route
+		run ./ipvs add-service [2001:db8:5::20]:53 proto=udp sched=sh
+		run ./ipvs add-dest [2001:db8:5::20]:53 2001:db8:5::21 proto=udp
 		has "udp/\[2001:db8:5::20\]:53 sh" ./ipvs list
 		has "\[2001:db8:5::21\]:53 route weight 1" ./ipvs list
 	fi
-	run ./ipvs del-dest tcp 198.18.0.20 80 198.18.0.22 80
-	run ./ipvs del-dest tcp 198.18.0.20 80 198.18.0.22 80
+	run ./ipvs del-dest 198.18.0.20:80 198.18.0.22
+	run ./ipvs del-dest 198.18.0.20:80 198.18.0.22
 	lacks "198.18.0.22:80" ./ipvs list
 	run ./ipvs start-sync master lab0 42
 	run ./ipvs start-sync backup lab0 42
@@ -145,7 +164,7 @@ if ./ipvs flush >/dev/null 2>&1; then
 	run ./ipvs stop-sync master
 	run ./ipvs stop-sync master
 	run ./ipvs stop-sync backup
-	run ./ipvs del-service tcp 198.18.0.20 80
+	run ./ipvs del-service 198.18.0.20:80
 	lacks "tcp/198.18.0.20:80" ./ipvs list
 	run ./ipvs flush
 	lacks "/" ./ipvs list

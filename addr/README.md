@@ -31,33 +31,40 @@ for _, a := range list {
 }
 ```
 
-`Addr` holds the interface's `Index`, the `Prefix` (address and network length), and on Linux the IPv4 `Label` (`eth0:vip`), the `Flags` (`IFA_F_*`), the `Proto` that says who added it (`HasProto`: the kernel reports one, Linux 6.1 and later), and the valid `Lifetime` left.
+`Addr` holds the interface's `Index` and name (`Interface`), the `Prefix` (address and network length), and on Linux the IPv4 `Label` (`eth0:vip`), the `Flags` (`IFA_F_*`; `FlagNoDAD`), the `Proto` that says who added it (`HasProto`: the kernel reports one, Linux 6.1 and later), and the valid `Lifetime` left.
 
 ## Adding and removing
 
-```go
-ifc, _ := net.InterfaceByName("eth0")
+The address is all that is needed. It goes on the interface that already has it, or else on the one with an address on its network (the longest such network). Options are for what cannot be worked out:
 
-err := addr.AddAsRoot(ifc.Index, netip.MustParsePrefix("192.0.2.10/32"), addr.Options{
-	Label: "eth0:vip", // IPv4 only; must start with the interface's name
-	Proto: 116,        // a number of your own, to find your addresses later
-})
+| Option | What it does |
+| --- | --- |
+| `addr.On("vip0")` | the interface, when neither of those says - a `/32` VIP on a dummy, say. A link-local address's zone (`fe80::10%eth0`) says it too |
+| `addr.Label("vip")` | an IPv4 label; `vip` on `eth0` becomes `eth0:vip` |
+| `addr.Proto(116)` | a number of your own (`IFA_PROTO`), to find your addresses in `List` later |
+| `addr.NoDAD` | IPv6: usable at once, without duplicate address detection |
+
+```go
+err := addr.AddAsRoot(netip.MustParsePrefix("10.0.0.50/24")) // on the interface on 10.0.0.0/24
 // syscall.EEXIST if it is there already
 
-err = addr.AddAsRoot(ifc.Index, netip.MustParsePrefix("2001:db8::10/128"), addr.Options{Flags: addr.NoDAD})
-// NoDAD: usable at once, without duplicate address detection
+err = addr.AddAsRoot(netip.MustParsePrefix("192.0.2.10/32"), addr.On("vip0"), addr.Label("vip"), addr.Proto(116))
+err = addr.AddAsRoot(netip.MustParsePrefix("2001:db8::10/128"), addr.On("vip0"), addr.NoDAD)
 
-err = addr.DeleteAsRoot(ifc.Index, netip.MustParsePrefix("192.0.2.10/32"))
-// syscall.EADDRNOTAVAIL if it is not there
+err = addr.DeleteAsRoot(netip.MustParseAddr("192.0.2.10")) // its interface and length are found
+// an error wrapping syscall.EADDRNOTAVAIL if no interface has it
 ```
+
+When no interface can be worked out, or more than one could be, the error says so and asks for `addr.On`.
 
 ## Leases
 
 ```go
 vip := netip.MustParsePrefix("192.0.2.10/32")
 for {
-	// Gone 10 s after the last renewal, if this program dies.
-	if err := addr.PutAsRoot(ifc.Index, vip, addr.Options{}, 10*time.Second); err != nil {
+	// Gone 10 s after the last renewal, if this program dies. After the first
+	// put, the address is on vip0, so renewals find it without On.
+	if err := addr.PutAsRoot(vip, 10*time.Second, addr.On("vip0")); err != nil {
 		return err
 	}
 	time.Sleep(3 * time.Second)
@@ -66,14 +73,11 @@ for {
 
 `PutAsRoot` adds the address, or replaces the one there, with a lifetime of whole seconds, one or more. Renew well within the lifetime: a third of it is a good interval. IPv4 addresses have had lifetimes since Linux 3.9.
 
-`PutAllAsRoot` renews many leases at once on one netlink socket. It pipelines the requests, so thousands of addresses cost one socket, not thousands:
+`PutAllAsRoot` puts many addresses at once, with the same options, on one netlink socket. It pipelines the requests, so thousands of addresses cost one socket, not thousands:
 
 ```go
-leases := []addr.Lease{
-	{Index: ifc.Index, Prefix: netip.MustParsePrefix("192.0.2.10/32")},
-	{Index: ifc.Index, Prefix: netip.MustParsePrefix("192.0.2.11/32")},
-}
-failed, err := addr.PutAllAsRoot(leases, 10*time.Second)
+vips := []netip.Prefix{netip.MustParsePrefix("192.0.2.10/32"), netip.MustParsePrefix("192.0.2.11/32")}
+failed, err := addr.PutAllAsRoot(vips, 10*time.Second, addr.On("vip0"))
 for a, e := range failed {
 	log.Printf("%s: %v", a, e) // the addresses that were not put, and why
 }

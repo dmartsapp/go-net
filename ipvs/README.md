@@ -21,24 +21,31 @@ c, err := ipvs.OpenAsRoot()
 if err != nil {
 	return err
 }
-web := ipvs.Service{
-	Addr:        netip.MustParseAddr("192.0.2.10"),
-	Protocol:    ipvs.TCP, // ipvs.UDP, ipvs.SCTP; ipvs.ProtoNumber("tcp")
-	Port:        80,
-	Scheduler:   "wrr", // rr, wrr, lc, wlc, sh, mh, ...; "" is wlc
-	Persistence: 5 * time.Minute, // a client's connections stay on one destination; 0: none
-}
+
+// An address and a port: TCP and the kernel's scheduler (wlc).
+web := ipvs.Service{Addr: netip.MustParseAddr("192.0.2.10"), Port: 80}
 err = c.AddService(web) // syscall.EEXIST if it is there
 
-err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.21"), Port: 80, Weight: 3, Forward: ipvs.DirectRoute})
-err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.22"), Port: 80, Weight: 1, Forward: ipvs.Tunnel})
-err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.23"), Port: 8080, Weight: 1, Forward: ipvs.Masquerade})
+// Or everything said.
+dns := ipvs.Service{
+	Addr:        netip.MustParseAddr("192.0.2.10"),
+	Protocol:    ipvs.UDP,        // ipvs.TCP (the default), ipvs.SCTP; ipvs.ProtoNumber("udp")
+	Port:        53,
+	Scheduler:   "sh",            // rr, wrr, lc, wlc, sh, mh, ...; "" is wlc
+	Persistence: 5 * time.Minute, // a client's connections stay on one destination; 0: none
+}
+err = c.AddService(dns)
 
-err = c.UpdateDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.21"), Port: 80, Weight: 0}) // drain: no new connections
+// An address: the service's port, weight 1, direct routing.
+err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.21")})
+err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.22"), Weight: 3, Forward: ipvs.Tunnel})
+err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.23"), Port: 8080, Forward: ipvs.Masquerade})
+
+err = c.UpdateDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.21")}) // weight 0 here drains: no new connections
 err = c.UpdateService(web) // the scheduler and persistence
-err = c.DelDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.22"), Port: 80}) // gone already: fine
-err = c.DelService(web)                                                            // and its destinations; gone already: fine
-err = c.Flush()                                                                    // every service, as ipvsadm -C
+err = c.DelDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.22")}) // gone already: fine
+err = c.DelService(web)                                                  // and its destinations; gone already: fine
+err = c.Flush()                                                          // every service, as ipvsadm -C
 ```
 
 How a destination is reached (`Dest.Forward`):

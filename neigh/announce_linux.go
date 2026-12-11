@@ -29,21 +29,31 @@ const (
 
 var broadcast = net.HardwareAddr{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
 
+func unsupported() error { return nil }
+
 func htons(v uint16) uint16 {
 	var b [2]byte
 	binary.BigEndian.PutUint16(b[:], v)
 	return binary.NativeEndian.Uint16(b[:])
 }
 
-// AnnounceAsRoot sends one round of announcements that ip is at mac, on the
-// interface: for IPv4 a gratuitous ARP request and reply, for IPv6 an
-// unsolicited Neighbor Advertisement, overriding, to all nodes. Repeat it a few
-// times, a second or so apart: switches and hosts miss single packets.
+// AnnounceAsRoot sends one round of announcements that ip is here: for IPv4 a
+// gratuitous ARP request and reply, for IPv6 an unsolicited Neighbor
+// Advertisement, overriding, to all nodes. Repeat it a few times, a second or
+// so apart: switches and hosts miss single packets. It is sent on the
+// interface that has ip (or On's), as its MAC (or MAC's).
 // It needs root (CAP_NET_RAW).
-func AnnounceAsRoot(index int, mac net.HardwareAddr, ip netip.Addr) error {
-	if !ip.IsValid() {
-		return errInvalid
+func AnnounceAsRoot(ip netip.Addr, opts ...Option) error {
+	s := options(opts)
+	ifc, err := link(ip, s.on)
+	if err != nil {
+		return err
 	}
+	mac, err := s.hardwareOf(ifc)
+	if err != nil {
+		return err
+	}
+	index := ifc.Index
 	vip := ip.Unmap().WithZone("")
 	if vip.Is4() {
 		fd, err := arpSocket(index)
