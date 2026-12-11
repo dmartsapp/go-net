@@ -2,12 +2,12 @@ MAKEFLAGS += --silent
 
 # Each directory is a Go module of its own: every target runs in each of them,
 # without the go.work file, as the people who use a module get it.
-MODULES := netlink ping dns telnet udp web iface addr route neigh ipvs raft ca examples
+MODULES := netlink ping dns telnet udp web iface addr route neigh ipvs wg raft ca examples
 # The modules with tests that need root (TestRoot*): Linux only.
-ROOT_MODULES := addr iface route neigh ipvs
+ROOT_MODULES := addr iface route neigh ipvs wg
 export GOWORK := off
 
-.PHONY: build vet test test-race test-root examples-linux examples-raft examples-ca lint vulncheck check tidy
+.PHONY: build vet test test-race test-root examples-linux examples-wg examples-raft examples-ca lint vulncheck check tidy
 
 define each
 	set -e; for m in $(MODULES); do echo "== $$m"; (cd $$m && $(1)); done
@@ -26,7 +26,7 @@ test-race:
 	$(call each,go test ./... -race)
 
 # Linux, with sudo: the tests that change interfaces, addresses, routes,
-# neighbours and IPVS. Each runs in a network namespace of its own, so this
+# neighbours, IPVS and WireGuard. Each runs in a network namespace of its own, so this
 # machine's own network is not touched. IPVS needs the ip_vs module.
 test-root:
 	set -e; for m in $(ROOT_MODULES); do echo "== $$m"; (cd $$m && go test -c -o /tmp/go-net-$$m.test . && sudo -n /tmp/go-net-$$m.test -test.run '^TestRoot' -test.count=1; rm -f /tmp/go-net-$$m.test); done
@@ -34,6 +34,11 @@ test-root:
 # Linux, with sudo: every example command, in a network namespace of its own.
 examples-linux:
 	bash examples/check-linux.sh
+
+# Linux, with sudo and iproute2: a WireGuard tunnel between two sites, each a
+# network namespace, through the wg example.
+examples-wg:
+	bash examples/check-wg.sh
 
 # Any user, any system with bash: the raft example as three member processes.
 examples-raft:

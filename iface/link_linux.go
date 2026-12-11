@@ -77,6 +77,13 @@ func AddDummyAsRoot(name string, opts ...Option) (Link, error) {
 	return add(name, options(opts), netlink.AppendAttr(nil, iflaInfoKind, []byte("dummy")))
 }
 
+// AddWireGuardAsRoot creates a WireGuard interface, without keys or peers: the
+// wg package configures it. It needs the wireguard kernel module (in Linux
+// since 5.6), and root (CAP_NET_ADMIN).
+func AddWireGuardAsRoot(name string, opts ...Option) (Link, error) {
+	return add(name, options(opts), netlink.AppendAttr(nil, iflaInfoKind, []byte("wireguard")))
+}
+
 // AddIPIPExternalAsRoot creates an IP-in-IP tunnel in collect-metadata mode: it
 // takes IP-in-IP packets from any sender and unwraps them (one such interface
 // per network namespace).

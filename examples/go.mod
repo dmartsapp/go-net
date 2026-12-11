@@ -3,19 +3,20 @@ module github.com/dmartsapp/go-net/examples
 go 1.27.5
 
 require (
-	github.com/dmartsapp/go-net/addr v0.0.0-00010101000000-000000000000
+	github.com/dmartsapp/go-net/addr v0.3.1
 	github.com/dmartsapp/go-net/ca v0.0.0
 	github.com/dmartsapp/go-net/dns v0.0.0
-	github.com/dmartsapp/go-net/iface v0.0.0
+	github.com/dmartsapp/go-net/iface v0.3.1
 	github.com/dmartsapp/go-net/ipvs v0.0.0-00010101000000-000000000000
 	github.com/dmartsapp/go-net/neigh v0.0.0-00010101000000-000000000000
 	github.com/dmartsapp/go-net/netlink v0.3.0
 	github.com/dmartsapp/go-net/ping v0.0.0
 	github.com/dmartsapp/go-net/raft v0.0.0
-	github.com/dmartsapp/go-net/route v0.0.0-00010101000000-000000000000
+	github.com/dmartsapp/go-net/route v0.3.0
 	github.com/dmartsapp/go-net/telnet v0.0.0
 	github.com/dmartsapp/go-net/udp v0.0.0-00010101000000-000000000000
 	github.com/dmartsapp/go-net/web v0.0.0-00010101000000-000000000000
+	github.com/dmartsapp/go-net/wg v0.0.0
 	golang.org/x/net v0.65.0
 )
 
@@ -49,4 +50,5 @@ replace (
 	github.com/dmartsapp/go-net/telnet => ../telnet
 	github.com/dmartsapp/go-net/udp => ../udp
 	github.com/dmartsapp/go-net/web => ../web
+	github.com/dmartsapp/go-net/wg => ../wg
 )

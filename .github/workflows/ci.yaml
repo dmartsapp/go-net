@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [netlink, ping, dns, telnet, udp, web, iface, addr, route, neigh, ipvs, raft, ca, examples]
+        module: [netlink, ping, dns, telnet, udp, web, iface, addr, route, neigh, ipvs, wg, raft, ca, examples]
     steps:
       - uses: actions/checkout@v5
 
@@ -68,7 +68,7 @@ jobs:
 
       - name: go vet and go test -race, module by module
         run: |
-          for m in netlink ping dns telnet udp web iface addr route neigh ipvs raft ca examples; do
+          for m in netlink ping dns telnet udp web iface addr route neigh ipvs wg raft ca examples; do
             echo "::group::$m"
             (cd "$m" && go vet ./... && go test ./... -race -v) || exit 1
             echo "::endgroup::"
@@ -100,11 +100,14 @@ jobs:
 
       # Each test and the example run make a network namespace of their own:
       # the runner's network is not touched.
-      - name: Tests that need root (interfaces, addresses, routes, neighbours, IPVS)
+      - name: Tests that need root (interfaces, addresses, routes, neighbours, IPVS, WireGuard)
         run: make test-root
 
       - name: Every example command, as root
         run: make examples-linux
+
+      - name: A WireGuard tunnel between two sites, as root
+        run: make examples-wg
 
   cross-compile:
     name: Cross-compile check
@@ -142,6 +145,6 @@ jobs:
 
       - name: Build every module for ${{ matrix.goos }}/${{ matrix.goarch }}
         run: |
-          for m in netlink ping dns telnet udp web iface addr route neigh ipvs raft ca examples; do
+          for m in netlink ping dns telnet udp web iface addr route neigh ipvs wg raft ca examples; do
             (cd "$m" && go build ./...) || exit 1
           done

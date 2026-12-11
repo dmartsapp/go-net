@@ -15,6 +15,9 @@ var errChanges = fmt.Errorf("iface: creating and changing interfaces is supporte
 // AddDummyAsRoot is supported on Linux only.
 func AddDummyAsRoot(string, ...Option) (Link, error) { return Link{}, errChanges }
 
+// AddWireGuardAsRoot is supported on Linux only.
+func AddWireGuardAsRoot(string, ...Option) (Link, error) { return Link{}, errChanges }
+
 // AddIPIPExternalAsRoot is supported on Linux only.
 func AddIPIPExternalAsRoot(string, ...Option) (Link, error) { return Link{}, errChanges }
 

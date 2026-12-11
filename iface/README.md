@@ -19,6 +19,7 @@ Functions that end in **`AsRoot`** need root (CAP_NET_ADMIN), and they are the o
 | `AddDummyAsRoot` | root | ✓ | unsupported |
 | `AddVethAsRoot` | root | ✓ | unsupported |
 | `AddIPIPAsRoot`, `AddIPIPExternalAsRoot` | root | ✓ | unsupported |
+| `AddWireGuardAsRoot` (keys and peers: the `wg` package) | root | ✓ | unsupported |
 | `SetUpAsRoot`, `SetMTUAsRoot`, `SetHardwareAddrAsRoot` | root | ✓ | unsupported |
 | `DeleteAsRoot` | root | ✓ | unsupported |
 

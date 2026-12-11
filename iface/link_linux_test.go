@@ -96,6 +96,20 @@ func TestRootIPIPTunnels(t *testing.T) {
 	}
 }
 
+func TestRootWireGuard(t *testing.T) {
+	testns.Enter(t)
+	l, err := AddWireGuardAsRoot("gonetw", Down)
+	if errors.Is(err, syscall.EOPNOTSUPP) {
+		t.Skip("no wireguard module")
+	}
+	if err != nil || l.Kind != "wireguard" || l.Flags&net.FlagUp != 0 {
+		t.Fatalf("%+v %v", l, err)
+	}
+	if err := DeleteAsRoot("gonetw"); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestRootVethMTUAndHardwareAddr(t *testing.T) {
 	testns.Enter(t)
 	a, err := AddVethAsRoot("gonetva", Peer("gonetvb"))

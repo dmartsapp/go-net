@@ -29,6 +29,7 @@ Each directory is a **Go module of its own**, so import only the one you need. E
 | [route](route) | `github.com/dmartsapp/go-net/route` | the routing table; which route and gateway carry traffic; where the system sends from | add, replace and remove routes | [netlink](netlink), `golang.org/x/net`, `x/sys` |
 | [neigh](neigh) | `github.com/dmartsapp/go-net/neigh` | the neighbour table (ARP, NDP); resolve an address | pin entries; announce an address (gratuitous ARP, unsolicited NA); probe the link for who has addresses (RFC 5227, NS) | [netlink](netlink), `golang.org/x/net`, `x/sys` |
 | [ipvs](ipvs) | `github.com/dmartsapp/go-net/ipvs` | (IPVS answers root only) | virtual services, destinations by direct routing, tunnel or NAT, counters, persistence, connection sync daemons | [netlink](netlink) |
+| [wg](wg) | `github.com/dmartsapp/go-net/wg` | WireGuard keys: make them, read them, the public key from the private | WireGuard tunnels: a device with its key, port and addresses; peers with an endpoint, allowed networks (routed through the device), keepalive, preshared key; each peer's last handshake and bytes | [netlink](netlink), [iface](iface), [addr](addr), [route](route) |
 | [netlink](netlink) | `github.com/dmartsapp/go-net/netlink` | the netlink client under the modules above: requests, attributes, generic netlink, pipelining | (as each request needs) | the standard library only |
 
 ### Clusters (any user, every system)
@@ -144,14 +145,16 @@ sudo go run ./iface plumb 192.0.2.10/32 10s on=vip0       # an address with a ti
 sudo go run ./route add 10.99.0.0/16 via 192.0.2.254 dev eth0
 sudo go run ./neigh probe 192.0.2.10 2001:db8::10
 sudo go run ./ipvs add-service 192.0.2.10:80 sched=wrr
+sudo go run ./wg up wg0 a.key listen=51820 address=10.9.0.1/24   # a WireGuard tunnel (go run ./wg key > a.key)
 ```
 
-`bash examples/check-linux.sh` runs every command of the iface, addr, route, neigh, ipvs and netlink examples in a network namespace of its own, as root through sudo, and checks each result (112 checks). Run as any user with `NOSUDO=1 unshare -r -n bash examples/check-linux.sh`, it does everything but IPVS. `bash examples/check-raft.sh` runs the raft example as three member processes, as any user on any system (18 checks). `bash examples/check-ca.sh` runs the ca example through a CA's life and has openssl check every file it writes, for every key algorithm (53 checks with OpenSSL 3.5 or newer).
+`bash examples/check-linux.sh` runs every command of the iface, addr, route, neigh, ipvs and netlink examples in a network namespace of its own, as root through sudo, and checks each result (112 checks). Run as any user with `NOSUDO=1 unshare -r -n bash examples/check-linux.sh`, it does everything but IPVS. `bash examples/check-wg.sh` runs a WireGuard tunnel between two sites, each a network namespace, joined by a routed "internet", and checks it (38 checks). `bash examples/check-raft.sh` runs the raft example as three member processes, as any user on any system (18 checks). `bash examples/check-ca.sh` runs the ca example through a CA's life and has openssl check every file it writes, for every key algorithm (53 checks with OpenSSL 3.5 or newer).
 
 ## Versions
 
 Each module is tagged on its own, with its directory in front: `ping/v0.3.0`, `ipvs/v0.3.0`, and so on; `go get github.com/dmartsapp/go-net/ping@latest` picks the newest. The repository's plain tags (`v0.9.0` to `v2.0.1`) are go-ping's.
 
+- **wg/v0.3.0**: new module, WireGuard tunnels on Linux (see [wg](wg)): keys as wg(8) writes them; a device with its addresses, peers with the routes to what they allow. **iface v0.3.2** adds `AddWireGuardAsRoot`, which it builds on.
 - **ca/v0.3.0**: new module, a small certificate authority (see [ca](ca)). It replaces dmartsapp's simplipki.
 - **ipvs v0.3.2**: a destination's weight 0 is 0 again. v0.3.1 took `AddDest`'s weight 0 as 1, which gave a backend added at 0 - waiting for its checks, as theLB adds them - traffic at once. Give `Weight: 1` or more to send a destination traffic.
 - **iface, addr, neigh, ipvs v0.3.1**: only what is needed. Parameters the module can work out became options with defaults: an interface gets the next free index unless `iface.Index` asks for one; an address finds its interface (`addr.On` to choose), and `addr.Label` takes the label alone; a neighbour probe, pin or announcement finds its interface, MAC and source from the route (`neigh.On`, `neigh.MAC`, `neigh.Source`); an IPVS destination takes the service's port, and a service TCP. Interfaces are named, never indexed, and the functions that create them return the new interface. These change the API of those four modules; `neigh.Lookup` too now takes the address first and finds the interface.
