@@ -6,6 +6,7 @@ go 1.27.5
 use (
 	.
 	./addr
+	./ca
 	./dns
 	./examples
 	./iface

@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/dmartsapp/go-net/addr v0.0.0-00010101000000-000000000000
+	github.com/dmartsapp/go-net/ca v0.0.0
 	github.com/dmartsapp/go-net/dns v0.0.0
 	github.com/dmartsapp/go-net/iface v0.0.0
 	github.com/dmartsapp/go-net/ipvs v0.0.0-00010101000000-000000000000
@@ -19,7 +20,6 @@ require (
 )
 
 require (
-	github.com/boltdb/bolt v1.3.1 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/hashicorp/go-hclog v1.6.3 // indirect
 	github.com/hashicorp/go-immutable-radix v1.3.1 // indirect
@@ -27,7 +27,6 @@ require (
 	github.com/hashicorp/go-msgpack/v2 v2.1.5 // indirect
 	github.com/hashicorp/golang-lru v1.0.2 // indirect
 	github.com/hashicorp/raft v1.8.0 // indirect
-	github.com/hashicorp/raft-boltdb/v2 v2.4.2 // indirect
 	github.com/mattn/go-colorable v0.1.15 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	go.etcd.io/bbolt v1.5.1 // indirect
@@ -38,6 +37,7 @@ require (
 // repository, so they can be run from a checkout: go run ./ping example.com
 replace (
 	github.com/dmartsapp/go-net/addr => ../addr
+	github.com/dmartsapp/go-net/ca => ../ca
 	github.com/dmartsapp/go-net/dns => ../dns
 	github.com/dmartsapp/go-net/iface => ../iface
 	github.com/dmartsapp/go-net/ipvs => ../ipvs

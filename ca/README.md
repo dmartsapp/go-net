@@ -1,0 +1,159 @@
+# ca
+
+```go
+import "github.com/dmartsapp/go-net/ca"
+```
+
+A small certificate authority. It makes a root CA, intermediates under it, keys and end certificates. It signs requests made elsewhere after checking them, revokes certificates, and publishes revocation lists. Everything it writes is plain PEM (PKCS#8 keys, X.509 certificates, CRLs) that openssl and every TLS stack read, so the files work for people who do not use go-net.
+
+It has no dependencies outside the standard library and needs no privileges.
+
+## A CA in three lines
+
+A name is all a certificate needs.
+
+```go
+root, err := ca.NewRoot("dmarts root CA")                        // ECDSA P-384, 10 years
+inter, err := root.NewIntermediate("dmarts issuing CA")          // ECDSA P-384, 5 years
+cert, err := inter.Issue("api.dmarts.app", ca.Also("10.0.0.5"))  // ECDSA P-256, 90 days, its own new key
+
+srv := &http.Server{TLSConfig: cert.ServerTLS()}                  // the certificate, the intermediate, the key
+client := &http.Client{Transport: &http.Transport{TLSClientConfig: cert.ClientTLS()}} // trusts the root
+```
+
+Keep the root offline once it has made the intermediate: the intermediate signs day to day, and the root is needed only to make or replace intermediates.
+
+## Keys
+
+Only a handful, all strong. Nothing weaker is made, signed for or accepted: no RSA under 3072 bits, no SHA-1, no other curves, no ML-DSA-44.
+
+| `Key(...)` | | Use it for |
+| --- | --- | --- |
+| `P256` | ECDSA P-256, SHA-256 | **the default for end certificates**: every TLS stack and browser |
+| `P384` | ECDSA P-384, SHA-384 | **the default for CAs** |
+| `P521` | ECDSA P-521, SHA-512 | the strongest curve; browsers do not take it in TLS |
+| `Ed25519` | Ed25519 | small and fast, for internal services; browsers do not take it |
+| `MLDSA65` | ML-DSA-65 (FIPS 204) | post-quantum; TLS 1.3 only; OpenSSL 3.5 or newer reads it |
+| `MLDSA87` | ML-DSA-87 (FIPS 204) | post-quantum, the strongest set; as `MLDSA65` |
+| `RSA4096` | RSA 4096 bits, SHA-384 | legacy clients that know nothing newer |
+
+A CA's algorithm and its certificates' are independent: a P-384 intermediate can issue ML-DSA certificates, and the other way round. `ParseAlgorithm("ML-DSA-65")` reads the names a config file might use ("P256", "p-384", "Ed25519", "MLDSA87", "RSA-4096", ...).
+
+## Options
+
+Every one is optional.
+
+| Option | Default | For |
+| --- | --- | --- |
+| `Key(a)` | `P384` for a CA, `P256` otherwise | the new key's algorithm |
+| `Valid(d)` | `RootLife` 10 years, `IntermediateLife` 5 years, `CertLife` 90 days, `CRLLife` 7 days | how long it is valid; a certificate never outlives its issuer |
+| `Also(names...)` | none | more names besides the first |
+| `ServerOnly`, `ClientOnly` | both | what an end certificate is for |
+| `Permit(names...)` | anything | the names a CA may sign for (name constraints) |
+| `MaxPathLen(n)` | 1 under a root, 0 under an intermediate | how many intermediates may follow a CA |
+| `Subject(pkix.Name)` | the name only | organisation, unit, country, ...; the common name is still the first name |
+| `AsCA` | an end certificate | `Sign` makes an intermediate from a request |
+
+## Names
+
+A certificate's names are told apart by their form:
+
+| Form | Example | Goes in as |
+| --- | --- | --- |
+| an address | `10.0.0.5`, `2001:db8::5` | an IP address |
+| has `://` | `spiffe://dmarts.app/api` | a URI |
+| has `@` | `ops@dmarts.app` | an email address |
+| the rest | `api.dmarts.app`, `*.dmarts.app` | a DNS name: lower-cased, the trailing dot dropped; `*` only as the whole first label |
+
+A malformed name is refused, not passed along.
+
+`Permit` takes domains (`dmarts.app`, which covers the domain and everything under it), networks (`10.0.0.0/8`) and email domains (`@dmarts.app`). It is written into the CA's certificate as name constraints. The CA refuses to sign outside them, every TLS stack enforces them too, and an intermediate can only narrow its issuer's.
+
+```go
+root, err := ca.NewRoot("dmarts root CA", ca.Permit("dmarts.app", "10.0.0.0/8"))
+_, err = inter.Issue("example.com") // refused: not permitted by any constraint
+```
+
+## Requests: keys that never leave their machine
+
+The machine that will use the certificate makes its own key and a request. The CA signs the request.
+
+```go
+// On the machine:
+key, err := ca.NewKey()                                       // P256 unless Key says
+csr, err := ca.NewRequest(key, "web.dmarts.app", ca.Also("www.dmarts.app"))
+
+// At the CA:
+cert, err := inter.Sign(csr)                                  // PEM or DER
+```
+
+`Sign` checks the request's signature, that its key is one listed above, that its names are well formed, and that this CA may sign for them. It takes the subject, the names and the key from the request, and nothing else: the CA decides the lifetime, the usage and whether the certificate is a CA. A request asking for CA rights through its extensions gets an end certificate. With `AsCA`, `Sign` makes an intermediate, but only from a CA whose path length allows one.
+
+Requests from openssl sign the same way:
+
+```bash
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout web.key \
+  -subj /CN=web.dmarts.app -addext subjectAltName=DNS:web.dmarts.app -out web.csr
+```
+
+## Files
+
+```go
+err = root.Save("pki/root")       // ca.crt, ca.key, and crl.pem once anything is revoked
+err = inter.Save("pki/issuing")
+err = cert.Save("pki/certs", "api") // api.crt (certificate, intermediate, root) and api.key
+
+inter, err = ca.Load("pki/issuing")
+cert, err = ca.LoadCert("pki/certs", "api")
+```
+
+Keys are written readable by their owner only (0600), even over an older file that was not. `Load` also takes a CA made by openssl: a directory with its certificate as `ca.crt` (issuers after it) and its key as `ca.key`. ML-DSA keys load in either PKCS#8 form, seed only or openssl's seed and expanded key. For the second, the expanded key must be the seed's.
+
+An `Authority`'s `Key` is a `crypto.Signer`, so a key in an HSM or a cloud KMS works too: `&ca.Authority{Cert: cert, Key: signer}` issues, signs and makes CRLs. `Save` cannot write such a key, so keep the certificate with `ca.CertPEM`.
+
+For openssl users, the files are what they expect:
+
+```bash
+openssl x509 -in pki/certs/api.crt -noout -text
+openssl verify -CAfile pki/root/ca.crt -untrusted pki/issuing/ca.crt -verify_hostname api.dmarts.app pki/certs/api.crt
+openssl crl -in pki/issuing/crl.pem -CAfile pki/issuing/ca.crt -noout
+```
+
+## TLS
+
+| | |
+| --- | --- |
+| `cert.ServerTLS()` | a server's config: the certificate, the intermediates, the key |
+| `cert.ClientTLS()` | a client's config: trusts the certificate's root; shows the certificate when the server asks |
+| `cert.MutualTLS()` | either side of mutual TLS: shows the certificate and takes only peers from the same root. go-net's [raft](../raft) takes it as `Config.TLS` |
+| `cert.TLS()` | a `tls.Certificate`, for a config of your own |
+| `a.Pool()` | a pool with the CA's root, to trust it elsewhere |
+
+ML-DSA certificates set TLS 1.3 as the minimum, because TLS 1.2 cannot carry them; the rest allow TLS 1.2.
+
+## Revocation
+
+```go
+err = inter.Revoke(cert.Leaf.SerialNumber)
+err = inter.Check(cert.Leaf)           // ca.ErrRevoked; also checks the chain and the dates
+crl, err := inter.CRL()                // PEM, valid CRLLife: publish it, and make a new one before then
+err = inter.Save("pki/issuing")        // keeps the revocations, in crl.pem
+```
+
+Each CRL has a number one higher than the last, and the number carries over through `Save` and `Load`.
+
+## What it does not do
+
+There is no OCSP, no ACME and no certificate store or database: a CA is its directory, and the certificates it issued are wherever you saved them. Revocation is by serial number and published as a CRL.
+
+## Example
+
+[examples/ca](../examples/ca) is a command for all of the above (`root`, `intermediate`, `issue`, `request`, `sign`, `revoke`, `check`, `crl`, `show`), plus `demo`, which runs it all in memory, including a mutual TLS call. `bash examples/check-ca.sh` runs the command through a CA's life and has openssl check every file, for every algorithm.
+
+```bash
+cd examples
+go run ./ca root -dir pki/root -permit dmarts.app
+go run ./ca intermediate -ca pki/root -dir pki/issuing
+go run ./ca issue -ca pki/issuing -out pki/certs api.dmarts.app 10.0.0.5
+go run ./ca demo
+```

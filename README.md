@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/dmartsapp/go-net/actions/workflows/ci.yaml/badge.svg)](https://github.com/dmartsapp/go-net/actions/workflows/ci.yaml)
 
-Networking for Go programs: checks that work without root wherever the system allows it, and, on Linux, the kernel plumbing a load balancer is built from (interfaces, tunnels, addresses with leases, routes, neighbours, IPVS). They are what [shint](https://github.com/dmartsapp/shint)'s commands and [theLB](https://github.com/dmartsapp/thelb)'s data plane run underneath.
+Networking for Go programs: checks that work without root wherever the system allows it, and, on Linux, the kernel plumbing a load balancer is built from (interfaces, tunnels, addresses with leases, routes, neighbours, IPVS); and what a cluster of services needs between its machines (Raft consensus, a certificate authority). They are what [shint](https://github.com/dmartsapp/shint)'s commands and [theLB](https://github.com/dmartsapp/thelb)'s data plane run underneath.
 
 Each directory is a **Go module of its own**, so import only the one you need. Each is versioned on its own.
 
@@ -37,13 +37,19 @@ Each directory is a **Go module of its own**, so import only the one you need. E
 |---|---|---|---|
 | [raft](raft) | `github.com/dmartsapp/go-net/raft` | a state machine kept the same on several machines (Raft consensus): give it your state machine and a shared secret; members talk by mutual TLS made from the secret alone, join through any member, and pass changes to the leader; a member that restarts replaces itself; in memory, or on disk | HashiCorp's `raft`, `go-hclog`, `go.etcd.io/bbolt` |
 
-More modules come as shint's other commands move here: Wake-on-LAN, NTP, TLS certificates, sockets.
+### Certificates (any user, every system)
+
+| Module | Import path | What it does | Depends on |
+|---|---|---|---|
+| [ca](ca) | `github.com/dmartsapp/go-net/ca` | a small certificate authority: root and intermediate CAs, keys and end certificates from a name alone, requests from elsewhere signed after checking them, name constraints, revocation and CRLs, TLS configs; ECDSA P-256/P-384/P-521, Ed25519, post-quantum ML-DSA-65/87, RSA-4096 for legacy; plain PEM that openssl reads | the standard library only |
+
+More modules come as shint's other commands move here: Wake-on-LAN, NTP, TLS certificate checks, sockets.
 
 ```bash
 go get github.com/dmartsapp/go-net/ping@latest
 ```
 
-Requires Go 1.27.5 or newer. Every module is at **v0.3.0**: ready to use, with an API that may still change until v1.0.0, which comes once shint and theLB have shipped on them.
+Requires Go 1.27.5 or newer. The modules are at **v0.3.x** (see [Versions](#versions)): ready to use, with an API that may still change until v1.0.0, which comes once shint and theLB have shipped on them.
 
 ## How every module works
 
@@ -130,6 +136,8 @@ go run ./route match 1.1.1.1
 go run ./neigh table
 go run ./neigh resolve 192.168.1.1
 go run ./raft demo                                         # three members in one process, and a failover
+go run ./ca demo                                           # a root, an intermediate, certificates, mutual TLS, a revocation
+go run ./ca issue -ca pki/issuing -out pki/certs api.test 10.0.0.5
 
 sudo go run ./iface add-dummy vip0 noarp                  # up, the next free index
 sudo go run ./iface plumb 192.0.2.10/32 10s on=vip0       # an address with a timeout, renewed until Ctrl+C
@@ -138,12 +146,15 @@ sudo go run ./neigh probe 192.0.2.10 2001:db8::10
 sudo go run ./ipvs add-service 192.0.2.10:80 sched=wrr
 ```
 
-`bash examples/check-linux.sh` runs every command of the iface, addr, route, neigh, ipvs and netlink examples in a network namespace of its own, as root through sudo, and checks each result (112 checks). Run as any user with `NOSUDO=1 unshare -r -n bash examples/check-linux.sh`, it does everything but IPVS. `bash examples/check-raft.sh` runs the raft example as three member processes, as any user on any system (18 checks).
+`bash examples/check-linux.sh` runs every command of the iface, addr, route, neigh, ipvs and netlink examples in a network namespace of its own, as root through sudo, and checks each result (112 checks). Run as any user with `NOSUDO=1 unshare -r -n bash examples/check-linux.sh`, it does everything but IPVS. `bash examples/check-raft.sh` runs the raft example as three member processes, as any user on any system (18 checks). `bash examples/check-ca.sh` runs the ca example through a CA's life and has openssl check every file it writes, for every key algorithm (53 checks with OpenSSL 3.5 or newer).
 
 ## Versions
 
 Each module is tagged on its own, with its directory in front: `ping/v0.3.0`, `ipvs/v0.3.0`, and so on; `go get github.com/dmartsapp/go-net/ping@latest` picks the newest. The repository's plain tags (`v0.9.0` to `v2.0.1`) are go-ping's.
 
+- **ca/v0.3.0**: new module, a small certificate authority (see [ca](ca)). It replaces dmartsapp's simplipki.
+- **iface, addr, neigh, ipvs v0.3.1**: only what is needed. Parameters the module can work out became options with defaults: an interface gets the next free index unless `iface.Index` asks for one; an address finds its interface (`addr.On` to choose), and `addr.Label` takes the label alone; a neighbour probe, pin or announcement finds its interface, MAC and source from the route (`neigh.On`, `neigh.MAC`, `neigh.Source`); an IPVS destination takes the service's port and weight 1, and a service TCP. Interfaces are named, never indexed, and the functions that create them return the new interface. These change the API of those four modules; `neigh.Lookup` too now takes the address first and finds the interface.
+- **raft/v0.3.0**: new module, a state machine kept the same on several machines (see [raft](raft)).
 - **v0.3.0** (all modules): the kernel's side, from theLB and shint. New modules: `netlink` (the client under the rest: attributes, generic netlink, pipelined requests), `addr` (addresses, with leases the kernel ends by itself), `route` (the routing table on every system; routes added, replaced, removed on Linux), `neigh` (the neighbour table on every system; resolving as any user; pinning, announcing and probing on Linux), `ipvs` (services, destinations by direct routing, tunnel or NAT, counters, persistence, sync daemons). `iface` gains listing with kinds, and on Linux creating dummy interfaces, veth pairs and IP-in-IP tunnels, setting MTU, hardware address and up/down, and removing. Functions that need root end in `AsRoot`. `golang.org/x/net` v0.65.0, `x/sys` v0.51.0. `ping`, `dns`, `telnet`, `udp` and `web` change only in those versions.
 - **v0.2.0** (all modules): `FromEnd` on `telnet`, `udp` and `web` runs, with one attempt at a time and the interval timed from the end of the previous one. A negative `ping` `Interval` floods as `ping -f`: each round once the last is answered, at most `FloodInterval` later. The ping loop reads replies before sending, so a burst to a fast host loses nothing. Go 1.27.5 and `golang.org/x/net` v0.64.0, for the Go 1.27.4 standard library's security fixes. This is the version shint v4.5.0 is built on.
 - **v0.1.0** (all modules): the first release of the modules.
