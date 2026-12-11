@@ -13,6 +13,7 @@ use (
 	./neigh
 	./netlink
 	./ping
+	./raft
 	./route
 	./telnet
 	./udp

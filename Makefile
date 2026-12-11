@@ -2,12 +2,12 @@ MAKEFLAGS += --silent
 
 # Each directory is a Go module of its own: every target runs in each of them,
 # without the go.work file, as the people who use a module get it.
-MODULES := netlink ping dns telnet udp web iface addr route neigh ipvs examples
+MODULES := netlink ping dns telnet udp web iface addr route neigh ipvs raft examples
 # The modules with tests that need root (TestRoot*): Linux only.
 ROOT_MODULES := addr iface route neigh ipvs
 export GOWORK := off
 
-.PHONY: build vet test test-race test-root examples-linux lint vulncheck check tidy
+.PHONY: build vet test test-race test-root examples-linux examples-raft lint vulncheck check tidy
 
 define each
 	set -e; for m in $(MODULES); do echo "== $$m"; (cd $$m && $(1)); done
@@ -34,6 +34,10 @@ test-root:
 # Linux, with sudo: every example command, in a network namespace of its own.
 examples-linux:
 	bash examples/check-linux.sh
+
+# Any user, any system with bash: the raft example as three member processes.
+examples-raft:
+	bash examples/check-raft.sh
 
 lint:
 	$(call each,golangci-lint run ./...)

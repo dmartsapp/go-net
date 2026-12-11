@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [netlink, ping, dns, telnet, udp, web, iface, addr, route, neigh, ipvs, examples]
+        module: [netlink, ping, dns, telnet, udp, web, iface, addr, route, neigh, ipvs, raft, examples]
     steps:
       - uses: actions/checkout@v5
 
@@ -68,11 +68,15 @@ jobs:
 
       - name: go vet and go test -race, module by module
         run: |
-          for m in netlink ping dns telnet udp web iface addr route neigh ipvs examples; do
+          for m in netlink ping dns telnet udp web iface addr route neigh ipvs raft examples; do
             echo "::group::$m"
             (cd "$m" && go vet ./... && go test ./... -race -v) || exit 1
             echo "::endgroup::"
           done
+
+      - name: The raft example, as three member processes
+        if: runner.os != 'Windows'
+        run: make examples-raft
 
   root:
     name: Root tests and examples (Linux)
@@ -134,6 +138,6 @@ jobs:
 
       - name: Build every module for ${{ matrix.goos }}/${{ matrix.goarch }}
         run: |
-          for m in netlink ping dns telnet udp web iface addr route neigh ipvs examples; do
+          for m in netlink ping dns telnet udp web iface addr route neigh ipvs raft examples; do
             (cd "$m" && go build ./...) || exit 1
           done

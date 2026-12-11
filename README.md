@@ -31,6 +31,12 @@ Each directory is a **Go module of its own**, so import only the one you need. E
 | [ipvs](ipvs) | `github.com/dmartsapp/go-net/ipvs` | (IPVS answers root only) | virtual services, destinations by direct routing, tunnel or NAT, counters, persistence, connection sync daemons | [netlink](netlink) |
 | [netlink](netlink) | `github.com/dmartsapp/go-net/netlink` | the netlink client under the modules above: requests, attributes, generic netlink, pipelining | (as each request needs) | the standard library only |
 
+### Clusters (any user, every system)
+
+| Module | Import path | What it does | Depends on |
+|---|---|---|---|
+| [raft](raft) | `github.com/dmartsapp/go-net/raft` | a state machine kept the same on several machines (Raft consensus): give it your state machine and a shared secret; members talk by mutual TLS made from the secret alone, join through any member, and pass changes to the leader; a member that restarts replaces itself; in memory, or on disk | HashiCorp's `raft`, `go-hclog`, `go.etcd.io/bbolt` |
+
 More modules come as shint's other commands move here: Wake-on-LAN, NTP, TLS certificates, sockets.
 
 ```bash
@@ -123,6 +129,7 @@ go run ./route table
 go run ./route match 1.1.1.1
 go run ./neigh table
 go run ./neigh resolve 192.168.1.1
+go run ./raft demo                                         # three members in one process, and a failover
 
 sudo go run ./iface add-dummy vip0 noarp                  # up, the next free index
 sudo go run ./iface plumb 192.0.2.10/32 10s on=vip0       # an address with a timeout, renewed until Ctrl+C
@@ -131,7 +138,7 @@ sudo go run ./neigh probe 192.0.2.10 2001:db8::10
 sudo go run ./ipvs add-service 192.0.2.10:80 sched=wrr
 ```
 
-`bash examples/check-linux.sh` runs every command of the iface, addr, route, neigh, ipvs and netlink examples in a network namespace of its own, as root through sudo, and checks each result (112 checks). Run as any user with `NOSUDO=1 unshare -r -n bash examples/check-linux.sh`, it does everything but IPVS.
+`bash examples/check-linux.sh` runs every command of the iface, addr, route, neigh, ipvs and netlink examples in a network namespace of its own, as root through sudo, and checks each result (112 checks). Run as any user with `NOSUDO=1 unshare -r -n bash examples/check-linux.sh`, it does everything but IPVS. `bash examples/check-raft.sh` runs the raft example as three member processes, as any user on any system (18 checks).
 
 ## Versions
 
