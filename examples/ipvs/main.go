@@ -2,8 +2,8 @@
 // balancer, as root. Every command needs the ip_vs module (modprobe ip_vs).
 //
 // A service is VIP:PORT - TCP and the kernel's scheduler unless proto= and
-// sched= say; a destination is an address - the service's port, weight 1 and
-// direct routing unless ADDR:PORT, weight= and via= say.
+// sched= say; a destination is an address - the service's port, weight 1 (on
+// add-dest) and direct routing unless ADDR:PORT, weight= and via= say.
 //
 //	sudo go run ./ipvs add-service 192.0.2.10:80
 //	sudo go run ./ipvs add-service 192.0.2.10:53 proto=udp sched=sh persist=300s
@@ -73,6 +73,9 @@ func main() {
 	case "add-dest", "update-dest", "del-dest":
 		need(args, 2)
 		s, d := service(args[0], opts), dest(args[1], opts)
+		if _, given := opts["weight"]; !given && os.Args[1] == "add-dest" {
+			d.Weight = 1 // the library takes 0 as 0: no connections
+		}
 		switch os.Args[1] {
 		case "add-dest":
 			err = c.AddDest(s, d)

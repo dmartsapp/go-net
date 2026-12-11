@@ -17,8 +17,8 @@
 //	if err := c.AddService(web); err != nil {
 //		return err
 //	}
-//	// Port 80 (the service's), weight 1, direct routing.
-//	err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.21")})
+//	// Port 80 (the service's), direct routing.
+//	err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.21"), Weight: 1})
 package ipvs
 
 import (
@@ -123,21 +123,20 @@ func (m Method) String() string {
 type Dest struct {
 	Addr netip.Addr
 	Port uint16 // 0 is the service's port
-	// Weight is its share of new connections. AddDest takes 0 as 1; with
-	// UpdateDest, 0 drains it: no new connections, existing ones go on.
+	// Weight is its share of new connections. 0 takes none: a destination
+	// added at 0 waits (until its checks pass, say), and one updated to 0
+	// drains - its existing connections go on. Give 1 or more to send it
+	// traffic.
 	Weight  uint32
 	Forward Method // DirectRoute unless said
 	Stats   Stats  // filled in by Dests
 }
 
-// norm is d with its defaults filled in, for service s; adding takes weight 0
-// as 1.
-func (d Dest) norm(s Service, adding bool) Dest {
+// norm is d with its defaults filled in, for service s. Weight has none: 0
+// is a weight IPVS means (no new connections), so it is left as given.
+func (d Dest) norm(s Service) Dest {
 	if d.Port == 0 {
 		d.Port = s.Port
-	}
-	if adding && d.Weight == 0 {
-		d.Weight = 1
 	}
 	d.Addr = d.Addr.Unmap()
 	return d

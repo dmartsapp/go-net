@@ -36,10 +36,11 @@ dns := ipvs.Service{
 }
 err = c.AddService(dns)
 
-// An address: the service's port, weight 1, direct routing.
-err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.21")})
+// An address and a weight: the service's port, direct routing. Weight 0 takes
+// no connections: add a backend at 0 and raise it once its checks pass.
+err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.21"), Weight: 1})
 err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.22"), Weight: 3, Forward: ipvs.Tunnel})
-err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.23"), Port: 8080, Forward: ipvs.Masquerade})
+err = c.AddDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.23"), Port: 8080, Weight: 1, Forward: ipvs.Masquerade})
 
 err = c.UpdateDest(web, ipvs.Dest{Addr: netip.MustParseAddr("10.0.0.21")}) // weight 0 here drains: no new connections
 err = c.UpdateService(web) // the scheduler and persistence

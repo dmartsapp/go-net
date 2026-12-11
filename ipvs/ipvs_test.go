@@ -67,11 +67,9 @@ func TestDefaults(t *testing.T) {
 		t.Errorf("service %+v %s", s, s.Key())
 	}
 	d := Dest{Addr: netip.MustParseAddr("10.0.0.21")}
-	if a := d.norm(s, true); a.Port != 80 || a.Weight != 1 || a.Forward != DirectRoute {
-		t.Errorf("added %+v", a)
-	}
-	if u := d.norm(s, false); u.Weight != 0 || u.Port != 80 {
-		t.Errorf("updated %+v: weight 0 drains", u)
+	// Weight 0 stays 0: a destination added at 0 waits for its checks.
+	if a := d.norm(s); a.Port != 80 || a.Weight != 0 || a.Forward != DirectRoute {
+		t.Errorf("normalised %+v", a)
 	}
 	if k := (Service{Addr: netip.MustParseAddr("192.0.2.10"), Port: 53, Protocol: UDP}).Key(); k != "udp/192.0.2.10:53" {
 		t.Error(k)

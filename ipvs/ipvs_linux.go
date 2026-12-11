@@ -206,7 +206,7 @@ func (c *Conn) DelService(s Service) error {
 // AddDest adds a destination to a service (syscall.EEXIST if it is there).
 func (c *Conn) AddDest(s Service, d Dest) error {
 	s = s.norm()
-	d = d.norm(s, true)
+	d = d.norm(s)
 	if d.Forward > Masquerade {
 		return errMethod
 	}
@@ -217,7 +217,7 @@ func (c *Conn) AddDest(s Service, d Dest) error {
 // UpdateDest changes a destination's weight and forwarding method.
 func (c *Conn) UpdateDest(s Service, d Dest) error {
 	s = s.norm()
-	d = d.norm(s, false)
+	d = d.norm(s)
 	if d.Forward > Masquerade {
 		return errMethod
 	}
@@ -228,7 +228,7 @@ func (c *Conn) UpdateDest(s Service, d Dest) error {
 // DelDest removes a destination from a service. One that is not there is fine.
 func (c *Conn) DelDest(s Service, d Dest) error {
 	s = s.norm()
-	d = d.norm(s, false)
+	d = d.norm(s)
 	_, err := c.g.Do(cmdDelDest, false, append(serviceAttrs(s, false), destAttrs(d)...))
 	if errors.Is(err, syscall.ENOENT) {
 		return nil

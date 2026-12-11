@@ -82,7 +82,8 @@ func open(t *testing.T) *Conn {
 }
 
 // Only an address and a port: TCP, the kernel's scheduler, and a destination
-// on the service's port with weight 1.
+// on the service's port - at weight 0, as given: it takes no connections
+// until raised.
 func TestRootDefaults(t *testing.T) {
 	c := open(t)
 	lab := testns.Dummy(t, "gonetdef", false)
@@ -99,7 +100,7 @@ func TestRootDefaults(t *testing.T) {
 		t.Errorf("services %+v %v", svcs, err)
 	}
 	ds, err := c.Dests(s)
-	if err != nil || len(ds) != 1 || ds[0].Port != 443 || ds[0].Weight != 1 || ds[0].Forward != DirectRoute {
+	if err != nil || len(ds) != 1 || ds[0].Port != 443 || ds[0].Weight != 0 || ds[0].Forward != DirectRoute {
 		t.Errorf("dests %+v %v", ds, err)
 	}
 	if err := c.DelService(s); err != nil {
