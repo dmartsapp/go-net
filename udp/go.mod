@@ -1,3 +1,3 @@
 module github.com/dmartsapp/go-net/udp
 
-go 1.27.1
+go 1.27.5

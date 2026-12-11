@@ -1,6 +1,6 @@
 module github.com/dmartsapp/go-net/examples
 
-go 1.27.1
+go 1.27.5
 
 require (
 	github.com/dmartsapp/go-net/dns v0.0.0
@@ -9,7 +9,7 @@ require (
 	github.com/dmartsapp/go-net/telnet v0.0.0
 	github.com/dmartsapp/go-net/udp v0.0.0-00010101000000-000000000000
 	github.com/dmartsapp/go-net/web v0.0.0-00010101000000-000000000000
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 )
 
 require golang.org/x/sys v0.50.0 // indirect

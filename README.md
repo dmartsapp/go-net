@@ -21,7 +21,7 @@ More modules come as shint's other commands move here: Wake-on-LAN, NTP, TLS cer
 go get github.com/dmartsapp/go-net/ping@latest
 ```
 
-Requires Go 1.27.1 or newer. Every module is at **v0.1.0**: ready to use, with an API that may still change until v1.0.0, which comes once shint has shipped on them.
+Requires Go 1.27.5 or newer. Every module is at **v0.2.0**: ready to use, with an API that may still change until v1.0.0, which comes once shint has shipped on them.
 
 ## How every module works
 
@@ -69,7 +69,10 @@ go run ./dig -x -c 3 1.1.1.1
 
 ## Versions
 
-Each module is tagged on its own, with its directory in front: `ping/v0.1.0`, `dns/v0.1.0`, and so on; `go get github.com/dmartsapp/go-net/ping@latest` picks the newest. The repository's plain tags (`v0.9.0` to `v2.0.1`) are go-ping's.
+Each module is tagged on its own, with its directory in front: `ping/v0.2.0`, `dns/v0.2.0`, and so on; `go get github.com/dmartsapp/go-net/ping@latest` picks the newest. The repository's plain tags (`v0.9.0` to `v2.0.1`) are go-ping's.
+
+- **v0.2.0** (all modules): `FromEnd` on `telnet`, `udp` and `web` runs - one attempt at a time, the interval timed from the end of the previous one; a negative `ping` `Interval` floods as `ping -f` (each round once the last is answered, at most `FloodInterval` later), and the ping loop reads replies before sending, so a burst to a fast host loses nothing; Go 1.27.5 and `golang.org/x/net` v0.64.0, for the Go 1.27.4 standard library's security fixes. `dns` and `iface` change only in those versions. This is the version shint v4.5.0 is built on.
+- **v0.1.0** (all modules): the first release of the modules.
 
 ## Coming from go-ping
 

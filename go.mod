@@ -5,4 +5,4 @@
 // old tags (v0.9.0 to v2.0.1) are go-ping's.
 module github.com/dmartsapp/go-net
 
-go 1.27.1
+go 1.27.5
