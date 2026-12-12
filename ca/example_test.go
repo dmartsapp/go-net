@@ -567,9 +567,55 @@ func ExamplePermit() {
 }
 
 func ExampleSubject() {
-	root, _ := ca.NewRoot("example root CA", ca.Subject(pkix.Name{Organization: []string{"Example Ltd"}, Country: []string{"BD"}}))
-	fmt.Println(root.Cert.Subject)
-	// Output: CN=example root CA,O=Example Ltd,C=BD
+	root, err := ca.NewRoot("example root CA", ca.Subject(pkix.Name{Organization: []string{"Example Ltd"}, Country: []string{"BD"}}))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(root.Cert.Subject) // the common name is the first name
+
+	// A common name in Subject is the certificate's; the names are still names.
+	cert, err := root.Issue("shint.dmarts.app", ca.Also("192.168.1.110"),
+		ca.Subject(pkix.Name{CommonName: "farhan", Organization: []string{"devs"}}))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(cert.Leaf.Subject, cert.Leaf.DNSNames, cert.Leaf.IPAddresses)
+	// Output:
+	// CN=example root CA,O=Example Ltd,C=BD
+	// CN=farhan,O=devs [shint.dmarts.app] [192.168.1.110]
+}
+
+// Kubernetes users' client certificates: Kubernetes reads the user from the
+// common name and the groups from the organisations. In a certificate for
+// clients only, a user that is not a host name ("system:node:worker1") is the
+// common name only; one that could be ("farhan") is a DNS name too, which
+// Kubernetes ignores.
+func ExampleAuthority_Issue_kubernetes() {
+	root, err := ca.NewRoot("cluster root CA")
+	if err != nil {
+		log.Fatal(err)
+	}
+	admin, err := root.Issue("farhan", ca.ClientOnly, ca.Subject(pkix.Name{Organization: []string{"system:masters"}}))
+	if err != nil {
+		log.Fatal(err)
+	}
+	node, err := root.Issue("system:node:worker1", ca.ClientOnly, ca.Subject(pkix.Name{Organization: []string{"system:nodes"}}))
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, c := range []*ca.Cert{admin, node} {
+		fmt.Println(c.Leaf.Subject, c.Leaf.DNSNames)
+	}
+	// kubectl's credentials: the certificate, the key, and the cluster's CA.
+	certPEM, keyPEM, err := admin.PEM()
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(len(certPEM) > 0, len(keyPEM) > 0)
+	// Output:
+	// CN=farhan,O=system:masters [farhan]
+	// CN=system:node:worker1,O=system:nodes []
+	// true true
 }
 
 func ExampleValid() {

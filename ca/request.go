@@ -14,7 +14,8 @@ import (
 // adds - signed by key, for a CA to Sign: the key stays where it was made.
 // name is the subject's common name, and a DNS name, address or URI in the
 // certificate too if it is one; a CA's name ("dmarts issuing CA") is only
-// the common name. Subject sets the rest of the subject.
+// the common name. Subject sets the rest of the subject, and the common name
+// too if it gives one.
 func NewRequest(key crypto.Signer, name string, opts ...Option) ([]byte, error) {
 	if _, err := AlgorithmOf(key.Public()); err != nil {
 		return nil, err
@@ -35,7 +36,7 @@ func NewRequest(key crypto.Signer, name string, opts ...Option) ([]byte, error) 
 	if s.subject != nil {
 		subject = *s.subject
 	}
-	if len(name) <= 64 {
+	if subject.CommonName == "" && len(name) <= 64 {
 		subject.CommonName = name
 	}
 	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{

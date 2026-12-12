@@ -472,3 +472,89 @@ func TestSignerKey(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestSubjectCommonNameIsKept(t *testing.T) {
+	root := must(NewRoot("root", Subject(pkix.Name{CommonName: "Example Root", Organization: []string{"Example"}})))
+	if cn := root.Cert.Subject.CommonName; cn != "Example Root" {
+		t.Errorf("root's common name %q, want Subject's", cn)
+	}
+	inter := must(root.NewIntermediate("issuing"))
+	c := must(inter.Issue("shint.dmarts.app", Also("192.168.1.110"), Subject(pkix.Name{CommonName: "farhan", Organization: []string{"devs"}})))
+	if c.Leaf.Subject.CommonName != "farhan" || c.Leaf.Subject.Organization[0] != "devs" {
+		t.Errorf("subject %v, want CN=farhan,O=devs", c.Leaf.Subject)
+	}
+	if len(c.Leaf.DNSNames) != 1 || c.Leaf.DNSNames[0] != "shint.dmarts.app" || len(c.Leaf.IPAddresses) != 1 {
+		t.Errorf("names %v %v: the first name is still a name", c.Leaf.DNSNames, c.Leaf.IPAddresses)
+	}
+	plain := must(inter.Issue("api.dmarts.app", Subject(pkix.Name{Organization: []string{"devs"}})))
+	if plain.Leaf.Subject.CommonName != "api.dmarts.app" {
+		t.Errorf("without a common name in Subject: %q, want the first name", plain.Leaf.Subject.CommonName)
+	}
+
+	key := must(NewKey())
+	csr := must(NewRequest(key, "web.dmarts.app", Subject(pkix.Name{CommonName: "web team"})))
+	req, err := x509.ParseCertificateRequest(mustDER(t, csr))
+	if err != nil || req.Subject.CommonName != "web team" || len(req.DNSNames) != 1 {
+		t.Errorf("request: %v %q %v", err, req.Subject.CommonName, req.DNSNames)
+	}
+	signed := must(inter.Sign(csr))
+	if signed.Leaf.Subject.CommonName != "web team" || signed.Leaf.DNSNames[0] != "web.dmarts.app" {
+		t.Errorf("signed request: %q %v", signed.Leaf.Subject.CommonName, signed.Leaf.DNSNames)
+	}
+	over := must(inter.Sign(csr, Subject(pkix.Name{CommonName: "ops", Organization: []string{"ops"}})))
+	if over.Leaf.Subject.CommonName != "ops" {
+		t.Errorf("the CA's Subject on Sign: %q, want ops", over.Leaf.Subject.CommonName)
+	}
+}
+
+func TestKubernetesClientIdentity(t *testing.T) {
+	root := must(NewRoot("cluster root", Permit("cluster.local", "10.0.0.0/8")))
+	inter := must(root.NewIntermediate("cluster issuing"))
+
+	// A user that is not a host name: the common name only, no names, for clients only.
+	c := must(inter.Issue("system:node:worker1", ClientOnly, Subject(pkix.Name{Organization: []string{"system:nodes"}})))
+	if c.Leaf.Subject.CommonName != "system:node:worker1" || c.Leaf.Subject.Organization[0] != "system:nodes" {
+		t.Errorf("subject %v", c.Leaf.Subject)
+	}
+	if len(c.Leaf.DNSNames)+len(c.Leaf.IPAddresses)+len(c.Leaf.EmailAddresses)+len(c.Leaf.URIs) != 0 {
+		t.Errorf("an identity is not a name: %v", c.Leaf.DNSNames)
+	}
+	if len(c.Leaf.ExtKeyUsage) != 1 || c.Leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth {
+		t.Errorf("key usage %v, want client only", c.Leaf.ExtKeyUsage)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(root.Cert)
+	inters := x509.NewCertPool()
+	inters.AddCert(inter.Cert)
+	if _, err := c.Leaf.Verify(x509.VerifyOptions{Roots: pool, Intermediates: inters, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		t.Errorf("verify as a client: %v", err)
+	}
+
+	// The same through a request made on the node: Kubernetes' own CSRs look like this.
+	key := must(NewKey())
+	csr := must(NewRequest(key, "system:node:worker2", Subject(pkix.Name{Organization: []string{"system:nodes"}})))
+	signed := must(inter.Sign(csr, ClientOnly))
+	if signed.Leaf.Subject.CommonName != "system:node:worker2" || signed.Leaf.Subject.Organization[0] != "system:nodes" {
+		t.Errorf("signed subject %v", signed.Leaf.Subject)
+	}
+
+	// A server certificate still needs real names: a mistyped host name is an error.
+	if _, err := inter.Issue("system:node:worker1", Subject(pkix.Name{Organization: []string{"system:nodes"}})); err == nil {
+		t.Error("a server certificate for an identity that is not a name was issued")
+	}
+	if _, err := inter.Sign(csr); err == nil {
+		t.Error("a request with no names was signed for servers")
+	}
+	if _, err := inter.Issue("", ClientOnly); err == nil {
+		t.Error("a client certificate with no name and no common name was issued")
+	}
+}
+
+func mustDER(t *testing.T, p []byte) []byte {
+	t.Helper()
+	block, _ := pem.Decode(p)
+	if block == nil {
+		t.Fatal("not PEM")
+	}
+	return block.Bytes
+}

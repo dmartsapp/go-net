@@ -51,7 +51,7 @@ Every one is optional.
 | `ServerOnly`, `ClientOnly` | both | what an end certificate is for |
 | `Permit(names...)` | anything | the names a CA may sign for (name constraints) |
 | `MaxPathLen(n)` | 1 under a root, 0 under an intermediate | how many intermediates may follow a CA |
-| `Subject(pkix.Name)` | the name only | organisation, unit, country, ...; the common name is still the first name |
+| `Subject(pkix.Name)` | the name only | organisation, unit, country, ...; its common name, if set, is the certificate's (otherwise the first name is). For Kubernetes: the common name is the user, the organisations the groups |
 | `AsCA` | an end certificate | `Sign` makes an intermediate from a request |
 
 ## Names

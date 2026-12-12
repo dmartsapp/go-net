@@ -76,15 +76,27 @@ func (a *Authority) NewIntermediate(name string, opts ...Option) (*Authority, er
 
 // Issue makes an end certificate for name - and the names Also adds - with a
 // new key: ECDSA P-256, valid CertLife, for TLS servers and clients, unless
-// the options say otherwise. The first name is also the subject's common
-// name.
+// the options say otherwise. name is also the subject's common name, unless
+// Subject gives one.
+//
+// A certificate for clients only (ClientOnly) may be for an identity that is
+// not a host name, an address, an email address or a URI - a Kubernetes user
+// such as "system:node:worker1": that name is then the common name only, and
+// the certificate needs no other. Kubernetes reads the user from the common
+// name and the groups from the organisations (Subject).
 func (a *Authority) Issue(name string, opts ...Option) (*Cert, error) {
 	s := options(opts)
+	all := append([]string{name}, s.also...)
+	if !s.server {
+		if _, err := sortNames([]string{name}); err != nil {
+			all = s.also // an identity, not a name: the common name only
+		}
+	}
 	key, err := newKey(s.alg, P256)
 	if err != nil {
 		return nil, err
 	}
-	tmpl, err := leafTemplate(append([]string{name}, s.also...), s, key.Public())
+	tmpl, err := leafTemplate(name, all, s, key.Public())
 	if err != nil {
 		return nil, err
 	}
@@ -138,11 +150,17 @@ func (a *Authority) Sign(request []byte, opts ...Option) (*Cert, error) {
 		for _, u := range csr.URIs {
 			all = append(all, u.String())
 		}
+		given := s.subject != nil && s.subject.CommonName != "" // Subject's common name wins
 		if s.subject == nil {
 			s.subject = &csr.Subject
 		}
-		tmpl, err = leafTemplate(append(all, s.also...), s, csr.PublicKey)
-		if err == nil && !cnIsName {
+		all = append(all, s.also...)
+		first := ""
+		if len(all) > 0 {
+			first = all[0]
+		}
+		tmpl, err = leafTemplate(first, all, s, csr.PublicKey)
+		if err == nil && !cnIsName && !given && csr.Subject.CommonName != "" {
 			tmpl.Subject.CommonName = csr.Subject.CommonName
 		}
 	}
@@ -229,21 +247,24 @@ func caTemplate(name string, s settings, pub crypto.PublicKey, life time.Duratio
 	return tmpl, nil
 }
 
-func leafTemplate(all []string, s settings, pub crypto.PublicKey) (*x509.Certificate, error) {
+// leafTemplate is an end certificate for the names in all, with cn as its
+// common name unless Subject gives one. A certificate for clients only may
+// have no names, as long as it has a common name: the client's identity.
+func leafTemplate(cn string, all []string, s settings, pub crypto.PublicKey) (*x509.Certificate, error) {
 	n, err := sortNames(all)
 	if err != nil {
 		return nil, err
 	}
-	if n.empty() {
+	if len(cn) > 64 { // the longest common name X.509 allows
+		cn = ""
+	}
+	hasCN := cn != "" || (s.subject != nil && s.subject.CommonName != "")
+	if n.empty() && (s.server || !hasCN) {
 		return nil, errors.New("ca: a certificate needs a name")
 	}
 	life := CertLife
 	if s.life > 0 {
 		life = s.life
-	}
-	cn := ""
-	if len(all) > 0 && len(all[0]) <= 64 {
-		cn = all[0]
 	}
 	tmpl, err := base(cn, s, pub, life)
 	if err != nil {
@@ -277,7 +298,7 @@ func base(cn string, s settings, pub crypto.PublicKey, life time.Duration) (*x50
 	if s.subject != nil {
 		subject = *s.subject
 	}
-	if cn != "" {
+	if subject.CommonName == "" {
 		subject.CommonName = cn
 	}
 	now := time.Now()

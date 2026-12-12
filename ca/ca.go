@@ -128,8 +128,10 @@ func Permit(names ...string) Option {
 // (it signs end certificates only).
 func MaxPathLen(n int) Option { return func(s *settings) { s.maxPath, s.hasMaxPath = n, true } }
 
-// Subject sets the certificate's subject - organisation, unit, country, ...;
-// its common name is still the first name given.
+// Subject sets the certificate's subject - organisation, unit, country, ...
+// Its common name, if it has one, is the certificate's; otherwise the common
+// name is the first name given. For Kubernetes, the common name is the user
+// and the organisations are the user's groups.
 func Subject(name pkix.Name) Option { return func(s *settings) { s.subject = &name } }
 
 func options(opts []Option) settings {
