@@ -9,11 +9,17 @@ import (
 )
 
 // NormalizeName checks a host name and returns it fully qualified, with the
-// trailing dot: "example.com" and "example.com." both give "example.com.".
-// Labels are 1 to 63 characters and the whole name at most 253. Letters,
-// digits, hyphens, underscores (SRV names start with them) and the wildcard *
-// are accepted. Names in other scripts must be written in their xn-- form; they
-// are refused rather than sent as bytes no server would match.
+// trailing dot: "example.com" and "example.com." both give "example.com.", and
+// "." (the root) stays ".". Case is kept: DNS compares names without regard
+// to it.
+//
+// Labels are 1 to 63 characters and the whole name at most 253, without the
+// trailing dot. Letters, digits, hyphens, underscores (SRV names start with
+// them) and the wildcard * are accepted. Names in other scripts must be
+// written in their xn-- (punycode) form; they are refused rather than sent as
+// bytes no server would match. The error says which rule the name broke: an
+// empty label (a leading dot, "a..b", or ""), a name or label too long, or a
+// character that is not allowed.
 func NormalizeName(s string) (string, error) {
 	if s == "." {
 		return ".", nil
@@ -43,8 +49,17 @@ func NormalizeName(s string) (string, error) {
 }
 
 // ParseServer reads a DNS server written as text and returns its host (an
-// address, or a name still to look up) and port, 53 unless given: 1.1.1.1,
-// 1.1.1.1:5353, [::1], [::1]:5353, ::1 and dns.google:5353 are all fine.
+// address, or a name still to look up) and port, 53 unless given:
+//
+//	1.1.1.1          -> 1.1.1.1, 53
+//	1.1.1.1:5353     -> 1.1.1.1, 5353
+//	::1, [::1]       -> ::1, 53
+//	[::1]:5353       -> ::1, 5353
+//	dns.google:5353  -> dns.google, 5353
+//
+// It refuses a port outside 1 to 65535, an IPv6 address with a port but no
+// brackets (ambiguous: write [address]:port), and an empty host or one with
+// spaces or slashes. It does not look a name up; do that with [Lookup].
 func ParseServer(s string) (host string, port uint16, err error) {
 	port = 53
 	if addr, perr := netip.ParseAddr(s); perr == nil { // an address on its own, a bare IPv6 one too

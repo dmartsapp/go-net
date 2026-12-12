@@ -17,8 +17,9 @@ import (
 	"github.com/dmartsapp/go-net/dns/internal/clock"
 )
 
-// DefaultTimeout is how long a Client waits for each server when
-// Client.Timeout is zero.
+// DefaultTimeout (5 seconds) is how long a [Client] waits for each server when
+// [Client.Timeout] is zero, and how long each of a [Reverser]'s lookups may
+// take when [Reverser.Timeout] is zero.
 const DefaultTimeout = 5 * time.Second
 
 // ednsPayload is the UDP payload size announced in the EDNS0 option: 1232 bytes
@@ -28,8 +29,14 @@ const ednsPayload = 1232
 
 // Client asks DNS servers questions directly, as dig does, and returns their
 // whole answer: the response code, the flags, every section. Its zero value asks
-// the system's DNS servers. One Client can be used by several goroutines at the
-// same time.
+// the system's DNS servers ([SystemServers]). One Client can be used by several
+// goroutines at the same time, and it keeps nothing between questions.
+//
+// Each question carries a random ID and the EDNS0 option announcing a 1232-byte
+// UDP payload (the size DNS Flag Day 2020 settled on, the most that crosses the
+// internet without fragmentation); a reply whose ID, question or flags do not
+// match is ignored, as a forged or stray one, and the wait goes on. Queries
+// need no privilege.
 type Client struct {
 	// Servers are asked in order until one answers. nil means the system's
 	// servers (SystemServers).
@@ -75,11 +82,18 @@ type Skipped struct {
 	Err    error
 }
 
+// String is the server and why it was skipped, as in
+// "192.0.2.53:53 (i/o timeout)".
 func (s Skipped) String() string { return fmt.Sprintf("%s (%s)", s.Server, ShortError(s.Err)) }
 
-// NoAnswerError is Query's error when no server answered.
+// NoAnswerError is Query's error when no server answered. Skipped lists every
+// server asked, in order, with why each gave nothing (a timeout, a refused
+// connection, only replies that did not match the question).
 type NoAnswerError struct{ Skipped []Skipped }
 
+// Error lists the servers and why each gave nothing, as in
+// "no DNS server answered: 192.0.2.53:53 (i/o timeout), 192.0.2.54:53
+// (connection refused)".
 func (e *NoAnswerError) Error() string {
 	parts := make([]string, len(e.Skipped))
 	for i, s := range e.Skipped {
@@ -89,16 +103,22 @@ func (e *NoAnswerError) Error() string {
 }
 
 // Query asks for the records of type t at name. name is a host name, qualified
-// or not (see NormalizeName); for a PTR query give ReverseName's result.
+// or not (see [NormalizeName]; it is not completed with search domains, as
+// dig's is not); for a PTR query give [ReverseName]'s result.
 //
-// The servers are asked in order, and the first to answer at all gives the
-// Answer, whatever its response code: NXDOMAIN is an answer. The servers asked
-// before it, which sent nothing in time, refused the connection or the like, are
-// in Answer.Skipped. A server that rejects the EDNS option is asked again
-// without it. Answer.Err says whether the answer holds what was asked for.
+// The servers ([Client.Servers], or the system's) are asked in order, one at a
+// time, each for up to [Client.Timeout], and the first to answer at all gives
+// the [Answer], whatever its response code: NXDOMAIN is an answer. The servers
+// asked before it, which sent nothing in time, refused the connection or the
+// like, are in [Answer.Skipped]. A truncated UDP answer is asked again over
+// TCP ([Answer.RetriedTCP]). A server that rejects the EDNS option (FORMERR,
+// NOTIMP or BADVERS) is asked again without it. [Answer.Err] says whether the
+// answer holds what was asked for.
 //
-// The error is a *NoAnswerError when no server answered, ctx's error when it
-// ended first, or why the question could not be asked at all.
+// The error is a [*NoAnswerError] when no server answered; ctx's error when it
+// ended first; or why the question could not be asked at all: an invalid name,
+// no servers configured, or no server of the [Client.Network] family. An error
+// from [Client.Source] skips that server, as a server that does not answer.
 func (c *Client) Query(ctx context.Context, name string, t Type) (*Answer, error) {
 	fq, err := NormalizeName(name)
 	if err != nil {
@@ -346,8 +366,11 @@ func (c *Client) tcpExchange(ctx context.Context, server netip.AddrPort, req dns
 }
 
 // Err says why the answer does not hold a record of the type asked for: nil
-// when it does. Otherwise it is an *RCodeError (NXDOMAIN, SERVFAIL, REFUSED...)
-// or a *NoRecordsError (the name exists, without records of that type).
+// when its answer section has at least one. Otherwise it is an [*RCodeError]
+// when the response code is not NOERROR (NXDOMAIN, SERVFAIL, REFUSED, ...), or
+// a [*NoRecordsError] when the name exists without records of that type
+// (Alias set when the answer held a CNAME, but nothing of the type at its
+// end). Use errors.As to tell them apart.
 func (a *Answer) Err() error {
 	if a.Msg.RCode != dnsmessage.RCodeSuccess {
 		return &RCodeError{RCode: a.Msg.RCode, Name: a.Name}
@@ -364,12 +387,17 @@ func (a *Answer) Err() error {
 	return &NoRecordsError{Name: a.Name, Type: a.Type, Alias: alias}
 }
 
-// RCodeError is Answer.Err when the server answered with an error code.
+// RCodeError is [Answer.Err] when the server answered with an error code:
+// NXDOMAIN (the name does not exist), SERVFAIL, REFUSED and the rest. Name is
+// the name asked for.
 type RCodeError struct {
 	RCode dnsmessage.RCode
 	Name  string
 }
 
+// Error says what the code means, as in "no such domain (NXDOMAIN):
+// nope.example.com. does not exist" or "the server refused to answer
+// (REFUSED)".
 func (e *RCodeError) Error() string {
 	switch e.RCode {
 	case dnsmessage.RCodeNameError:
@@ -382,14 +410,16 @@ func (e *RCodeError) Error() string {
 	return "the server answered with " + RCodeName(e.RCode)
 }
 
-// NoRecordsError is Answer.Err when the name exists but has no records of the
-// type asked for.
+// NoRecordsError is [Answer.Err] when the name exists but has no records of the
+// type asked for (NOERROR with an empty answer section, "NODATA").
 type NoRecordsError struct {
 	Name  string
 	Type  Type
 	Alias bool // the name is an alias (CNAME) whose target has none
 }
 
+// Error names the type and the name, as in "no MX records: www.example.com.
+// exists but has none of this type".
 func (e *NoRecordsError) Error() string {
 	if e.Alias {
 		return "no " + TypeName(e.Type) + " records: " + e.Name + " is an alias (CNAME) whose target has none"
@@ -399,7 +429,8 @@ func (e *NoRecordsError) Error() string {
 
 // ShortError is the cause of a network error without the "read udp
 // 192.168.1.5:54966->192.0.2.55:53:" Go puts in front of it, for a message that
-// already names the server: "i/o timeout", "connection refused".
+// already names the server: "i/o timeout", "connection refused". An error that
+// is not a *net.OpError is returned as its Error text. err must not be nil.
 func ShortError(err error) string {
 	var op *net.OpError
 	if errors.As(err, &op) && op.Err != nil {

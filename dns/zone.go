@@ -17,9 +17,11 @@ type Zone struct {
 }
 
 // NoZoneError is FindZone's error when neither the name nor any of its parents
-// has name servers of its own.
+// has name servers of its own (each answered, but none had NS records). Name
+// is the name asked about.
 type NoZoneError struct{ Name string }
 
+// Error is "no name servers found for <Name> or any of its parent zones".
 func (e *NoZoneError) Error() string {
 	return "no name servers found for " + e.Name + " or any of its parent zones"
 }
@@ -30,7 +32,8 @@ const maxZoneCandidates = 8
 // FindZone works out which zone host belongs to, and its name servers. NS
 // records exist only at a zone's apex (example.com has them, www.example.com
 // does not), so the name and each of its parents are asked at once, and the
-// closest one with name servers of its own is the zone. Only NS records owned by
+// closest one with name servers of its own is the zone. At most the name and
+// its 7 closest parents are asked (8 names), enough for any real delegation. Only NS records owned by
 // that very name count, which keeps an alias from borrowing the zone of the name
 // it points to.
 //

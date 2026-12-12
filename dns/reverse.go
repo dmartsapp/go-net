@@ -14,14 +14,20 @@ import (
 	"github.com/dmartsapp/go-net/dns/internal/clock"
 )
 
-// DefaultInterval is the time between a Reverser's lookups when
-// Reverser.Interval is zero.
+// DefaultInterval (1 second) is the time between a Reverser's lookups when
+// [Reverser.Interval] is zero.
 const DefaultInterval = time.Second
 
 // Reverser looks up the names of addresses (their PTR records), Count times
 // each: what shint's rdns command does. Its zero value is ready to use: it asks
-// the system's resolver. Neither Lookup nor Run changes it, so several
-// goroutines can use one Reverser at the same time.
+// the system's resolver once a second ([DefaultInterval]) until the context
+// ends, each lookup limited to 5 seconds ([DefaultTimeout]). Neither Lookup
+// nor Run changes it, so several goroutines can use one Reverser at the same
+// time.
+//
+// Run returns an error for a negative Count, Timeout or Jitter before it looks
+// anything up. Lookup does not check: a Timeout that is not positive is
+// DefaultTimeout.
 type Reverser struct {
 	// Count is how many lookups Run makes of each address. 0 means until the
 	// context ends.
@@ -63,7 +69,10 @@ type ReverseResult struct {
 	Err    error          // nil when Addr has at least one name
 }
 
-// String formats r on one line.
+// String formats r on one line, with the time in milliseconds:
+//
+//	1.1.1.1 (1.1.1.1.in-addr.arpa.) [one.one.one.one.] in 12.345ms
+//	192.0.2.1 (1.2.0.192.in-addr.arpa.) failed after 3.210ms: <the error>
 func (r ReverseResult) String() string {
 	took := fmt.Sprintf("%.3fms", float64(r.Took)/float64(time.Millisecond))
 	if r.Err != nil {
@@ -72,9 +81,16 @@ func (r ReverseResult) String() string {
 	return fmt.Sprintf("%s (%s) %v in %s", r.Addr, r.Query, r.Names, took)
 }
 
-// Lookup makes one reverse lookup of addr. A missing PTR record is an error, as
-// with Resolver.Reverse; names that come with an error about records dropped as
-// malformed are a success.
+// Lookup makes one reverse lookup of addr, through [Reverser.Client]'s servers
+// when it is set, or else the system's resolver ([Reverser.Resolver]), limited
+// to [Reverser.Timeout]. An IPv4-mapped IPv6 address is looked up as IPv4.
+//
+// Lookup never returns an error of its own: every outcome is in the
+// [ReverseResult]. Err is nil when at least one name came back, even with an
+// error about records dropped as malformed. Otherwise it is set: for a missing
+// PTR record, a *net.DNSError with IsNotFound through the resolver, or a
+// [*RCodeError] or [*NoRecordsError] through a Client; a timeout; ctx's error;
+// or a zero addr.
 func (r *Reverser) Lookup(ctx context.Context, addr netip.Addr) ReverseResult {
 	addr = addr.Unmap()
 	res := ReverseResult{Addr: addr, Seq: 1, Start: time.Now()}
@@ -126,11 +142,17 @@ func (r *Reverser) askServers(ctx context.Context, query string) ([]string, neti
 	return names, a.Server, nil
 }
 
-// Run makes Count lookups of each address, one at a time, in turn (the first of
-// each, then the second of each, ...), and returns every lookup's result in that
-// order. When ctx ends first, Run returns at once with the lookups that had
-// finished and ctx's error; one it cut off is left out. Any other error means
-// nothing was looked up. Addresses given more than once are looked up once.
+// Run makes Count lookups of each address, one at a time, in turn (the first
+// of each, then the second of each, ...), and returns every lookup's result in
+// that order. Addresses given more than once are looked up once, and an
+// IPv4-mapped IPv6 address counts as its IPv4 address.
+//
+// With a Count, Run returns once every lookup has finished, with a nil error
+// whatever they found: len(results) is Count times the number of distinct
+// addresses. When ctx ends first, Run returns at once with the lookups that
+// had finished and ctx's error; one it cut off is left out. Any other error
+// means nothing was looked up: a negative Count, Timeout or Jitter, no
+// addresses, or the zero netip.Addr among them.
 func (r *Reverser) Run(ctx context.Context, addrs ...netip.Addr) ([]ReverseResult, error) {
 	switch {
 	case r.Count < 0:
@@ -211,7 +233,9 @@ type ReverseStats struct {
 	Min, Avg, Max, StdDev time.Duration
 }
 
-// SummarizeReverse sums up the results of a Reverser's run.
+// SummarizeReverse sums up the results of a Reverser's run: each result is a
+// lookup, and those with a nil Err resolved; their times make Min, Avg, Max
+// and StdDev. Results for several addresses are summed together.
 func SummarizeReverse(results []ReverseResult) ReverseStats {
 	var s ReverseStats
 	var sum float64
@@ -243,7 +267,11 @@ func SummarizeReverse(results []ReverseResult) ReverseStats {
 	return s
 }
 
-// String formats s on one line.
+// String formats s on one line, with times in milliseconds:
+//
+//	3 lookups, 3 resolved, 0 failed, time min/avg/max/stddev 10.112/11.034/12.481/0.981 ms
+//
+// The time part is left out when nothing resolved.
 func (s ReverseStats) String() string {
 	out := fmt.Sprintf("%d lookups, %d resolved, %d failed", s.Lookups, s.Resolved, s.Lookups-s.Resolved)
 	if s.Resolved > 0 {

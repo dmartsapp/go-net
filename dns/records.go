@@ -10,14 +10,18 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// Type is a DNS record type. The constants are golang.org/x/net/dns/dnsmessage's
-// (dnsmessage.TypeA and the rest), plus TypeCAA.
+// Type is a DNS record type. The constants are
+// golang.org/x/net/dns/dnsmessage's (dnsmessage.TypeA, dnsmessage.TypeMX and
+// the rest), plus [TypeCAA]. Any number is a valid Type; [Client.Query] asks
+// for it as it is.
 type Type = dnsmessage.Type
 
-// TypeCAA has no constant in dnsmessage; its records are decoded here (RFC 8659).
+// TypeCAA (257) has no constant in dnsmessage; its records are decoded here
+// (RFC 8659), as in [RecordOf].
 const TypeCAA Type = 257
 
-// Types are the record types ParseType knows by name, in the order to list them.
+// Types are the record types ParseType knows by name, in the order to list
+// them (for a usage message, say). The slice is shared: do not change it.
 var Types = []string{"A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "SRV", "PTR", "CAA"}
 
 var typeByName = map[string]Type{
@@ -26,7 +30,10 @@ var typeByName = map[string]Type{
 	"PTR": dnsmessage.TypePTR, "CAA": TypeCAA,
 }
 
-// ParseType reads a record type by name, in any case: A, aaaa, MX...
+// ParseType reads a record type by name, in any case: A, aaaa, MX. It knows
+// the names in [Types]; another name (or a number such as TYPE65) is an error
+// that lists them. For another type, use its dnsmessage constant or a number
+// directly.
 func ParseType(s string) (Type, error) {
 	if t, ok := typeByName[strings.ToUpper(s)]; ok {
 		return t, nil
@@ -34,8 +41,9 @@ func ParseType(s string) (Type, error) {
 	return 0, fmt.Errorf("unsupported record type %q (supported: %s)", s, strings.Join(Types, ", "))
 }
 
-// TypeName is t in dig's spelling: A, MX, ... and TYPE65 for a type without a
-// name here.
+// TypeName is t in dig's spelling: one of [Types] ("A", "MX", ...), and
+// "TYPE" with the number for any other type ("TYPE65", "TYPE41" for OPT), as
+// RFC 3597 writes unknown types.
 func TypeName(t Type) string {
 	for name, known := range typeByName {
 		if known == t {
@@ -50,8 +58,9 @@ var rcodeNames = map[dnsmessage.RCode]string{
 	dnsmessage.RCodeNameError: "NXDOMAIN", dnsmessage.RCodeNotImplemented: "NOTIMP", dnsmessage.RCodeRefused: "REFUSED",
 }
 
-// RCodeName is a response code in dig's spelling: NOERROR, NXDOMAIN, ... and
-// RCODE9 for one without a name here.
+// RCodeName is a response code in dig's spelling: NOERROR (0), FORMERR (1),
+// SERVFAIL (2), NXDOMAIN (3), NOTIMP (4), REFUSED (5), and "RCODE" with the
+// number for any other ("RCODE9").
 func RCodeName(c dnsmessage.RCode) string {
 	if n, ok := rcodeNames[c]; ok {
 		return n
@@ -59,8 +68,10 @@ func RCodeName(c dnsmessage.RCode) string {
 	return "RCODE" + strconv.Itoa(int(c))
 }
 
-// Flags are the header flags that are set, as dig shows them: qr, aa, tc, rd,
-// ra, ad, cd.
+// Flags are the header flags that are set, as dig shows them and in dig's
+// order: qr (a response), aa (authoritative), tc (truncated), rd (recursion
+// desired), ra (recursion available), ad (authentic data, DNSSEC-validated)
+// and cd (checking disabled). None set gives an empty, non-nil slice.
 func Flags(h dnsmessage.Header) []string {
 	flags := []string{}
 	for _, f := range []struct {
@@ -74,7 +85,16 @@ func Flags(h dnsmessage.Header) []string {
 	return flags
 }
 
-// Record is a resource record as text, the way dig writes it.
+// Record is a resource record as text, the way dig writes it. Data by type:
+//
+//	A, AAAA          192.0.2.1, 2001:db8::1
+//	CNAME, NS, PTR   target.example.com.
+//	MX               preference exchange: 10 mail.example.com.
+//	SRV              priority weight port target: 10 5 5060 sip.example.com.
+//	SOA              mname rname serial refresh retry expire minimum
+//	TXT              the strings joined, without quotes (Strings keeps them apart)
+//	CAA              flags tag "value": 0 issue "letsencrypt.org"
+//	any other type   RFC 3597's generic form: \# 4 c0000201
 type Record struct {
 	Name    string   // the owner, fully qualified
 	Type    string   // TypeName of its type
@@ -83,7 +103,8 @@ type Record struct {
 	Strings []string // a TXT record's strings, as they came; Data joins them
 }
 
-// RecordOf writes one resource record as text.
+// RecordOf writes one resource record as text; see [Record] for the form of
+// each type's Data.
 func RecordOf(r dnsmessage.Resource) Record {
 	rec := Record{Name: r.Header.Name.String(), Type: TypeName(r.Header.Type), TTL: r.Header.TTL}
 	switch b := r.Body.(type) {
@@ -127,8 +148,9 @@ func caaText(data []byte) string {
 	return fmt.Sprintf("%d %s %s", data[0], string(data[2:2+tagLen]), strconv.Quote(string(data[2+tagLen:])))
 }
 
-// Records writes a section of a message as text, leaving out the EDNS
-// pseudo-record (OPT).
+// Records writes a section of a message (Answers, Authorities or
+// Additionals) as text, in order, leaving out the EDNS pseudo-record (OPT). An
+// empty section gives an empty, non-nil slice.
 func Records(section []dnsmessage.Resource) []Record {
 	out := make([]Record, 0, len(section))
 	for _, r := range section {

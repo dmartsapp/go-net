@@ -17,10 +17,14 @@ import (
 )
 
 // SystemServers lists the DNS servers this machine is configured with, in the
-// order the system uses them. It asks Go's own resolver which servers it would
-// use, by giving it a dial function that only writes the addresses down: that
-// works the same on Linux, macOS and Windows, wherever the configuration lives,
-// and sends nothing.
+// order the system uses them, each with its port (53 unless configured
+// otherwise), without repeats. It asks Go's own resolver which servers it
+// would use, by giving it a dial function that only writes the addresses down:
+// that works the same on Linux, macOS and Windows, wherever the configuration
+// lives, and sends nothing. It reads the configuration afresh on each call.
+//
+// It takes at most 2 seconds, less if ctx ends first, and fails only when no
+// server is configured at all.
 func SystemServers(ctx context.Context) ([]netip.AddrPort, error) { return systemServers(ctx) }
 
 // systemServers is SystemServers; tests replace it.
@@ -60,9 +64,15 @@ var hostsPath = func() string {
 	return "/etc/hosts"
 }
 
-// HostsFile returns the addresses the system's hosts file gives name (/etc/hosts;
-// on Windows %SystemRoot%\System32\drivers\etc\hosts). "localhost" always has
-// 127.0.0.1 and ::1, even when the file has no entry for it or cannot be read.
+// HostsFile returns the addresses the system's hosts file gives name
+// (/etc/hosts; on Windows %SystemRoot%\System32\drivers\etc\hosts), in the
+// file's order, without repeats, IPv4-mapped addresses as IPv4. name matches
+// without regard to case or a trailing dot. The file is read on every call,
+// so a change to it is seen at once.
+//
+// "localhost" always has 127.0.0.1 and ::1, even when the file has no entry
+// for it or cannot be read. Another name the file does not have, or a file
+// that cannot be read, gives nil.
 func HostsFile(name string) []netip.Addr {
 	clean := strings.TrimSuffix(name, ".")
 	var out []netip.Addr
@@ -102,10 +112,13 @@ func HostsFile(name string) []netip.Addr {
 	return out
 }
 
-// HostsAnswer makes the Answer a server would give for addresses found in the
-// hosts file: authoritative, NOERROR, one record with TTL 0 for each address of
-// t's family (A or AAAA; another type gets no records). Its Transport is
-// "hosts".
+// HostsAnswer makes the [Answer] a server would give for addresses found in
+// the hosts file (see [HostsFile]), so a program can show them the same way:
+// authoritative, NOERROR, one record with TTL 0 for each address of t's
+// family (A or AAAA; another type, or addresses of the other family, get no
+// records, which [Answer.Err] reports as a [*NoRecordsError]). Its Transport is
+// "hosts" and its Server is the zero value. The error is [NormalizeName]'s for
+// an invalid name.
 func HostsAnswer(name string, t Type, addrs []netip.Addr) (*Answer, error) {
 	fq, err := NormalizeName(name)
 	if err != nil {
