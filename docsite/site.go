@@ -223,12 +223,12 @@ func (s *site) modulePage(m *module) string {
 	if len(p.Types) > 0 {
 		b.WriteString("<section id=\"pkg-types\">\n<h2>Types</h2>\n")
 		for _, t := range p.Types {
-			fmt.Fprintf(&b, `<article class="sym type" id="%s">
+			fmt.Fprintf(&b, `<article class="sym type" id="%s">%s
 <h3><a class="anchor" href="#%s"><span class="k">type</span> %s</a><a class="src" href="%s">source</a></h3>
 <pre class="sig"><code>%s</code></pre>
 <div class="doc">%s</div>
 %s
-`, t.Name, t.Name, t.Name, sourceURL(m, t.Decl), s.declCode(m.decl(t.Decl), m, t.Name), s.docHTML(m, t.Doc, t.Name), s.examples(m, t.Examples, t.Name))
+`, t.Name, fieldIDs(t.Decl, t.Name), t.Name, t.Name, sourceURL(m, t.Decl), s.declCode(m.decl(t.Decl), m, t.Name), s.docHTML(m, t.Doc, t.Name), s.examples(m, t.Examples, t.Name))
 			for _, v := range append(t.Consts, t.Vars...) {
 				b.WriteString(s.value(m, v))
 			}
@@ -243,6 +243,36 @@ func (s *site) modulePage(m *module) string {
 		b.WriteString("</section>\n")
 	}
 	return s.shell(m.Name+" - go-net", "../", m.Name, toc.String(), b.String())
+}
+
+// fieldIDs are anchors for a struct's exported fields and an interface's
+// methods, as Type.Field, so doc links like [Request.Flags] land on the type.
+func fieldIDs(d *ast.GenDecl, name string) string {
+	var b strings.Builder
+	for _, sp := range d.Specs {
+		ts, ok := sp.(*ast.TypeSpec)
+		if !ok || ts.Name.Name != name {
+			continue
+		}
+		var list *ast.FieldList
+		switch t := ts.Type.(type) {
+		case *ast.StructType:
+			list = t.Fields
+		case *ast.InterfaceType:
+			list = t.Methods
+		}
+		if list == nil {
+			continue
+		}
+		for _, f := range list.List {
+			for _, n := range f.Names {
+				if n.IsExported() {
+					fmt.Fprintf(&b, `<span id="%s.%s"></span>`, name, n.Name)
+				}
+			}
+		}
+	}
+	return b.String()
 }
 
 // oneLine is a function's signature on one line, for the index.
