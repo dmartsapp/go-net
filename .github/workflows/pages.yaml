@@ -1,6 +1,6 @@
 name: Pages
 
-# The documentation site, https://dmartsapp.github.io/go-net/: built from the
+# The documentation site, https://go-net.dmarts.app/: built from the
 # doc comments and examples of every module, and published on each push to
 # main and each module tag.
 on:

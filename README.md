@@ -1,9 +1,9 @@
 # go-net
 
 [![CI](https://github.com/dmartsapp/go-net/actions/workflows/ci.yaml/badge.svg)](https://github.com/dmartsapp/go-net/actions/workflows/ci.yaml)
-[![Docs](https://img.shields.io/badge/docs-dmartsapp.github.io%2Fgo--net-blue)](https://dmartsapp.github.io/go-net/)
+[![Docs](https://img.shields.io/badge/docs-go--net.dmarts.app-blue)](https://go-net.dmarts.app/)
 
-**Documentation: [dmartsapp.github.io/go-net](https://dmartsapp.github.io/go-net/)**: every module's API, with a working example for each function, type and method.
+**Documentation: [go-net.dmarts.app](https://go-net.dmarts.app/)**: every module's API, with a working example for each function, type and method.
 
 Networking for Go programs: checks that work without root wherever the system allows it, and, on Linux, the kernel plumbing a load balancer is built from (interfaces, tunnels, addresses with leases, routes, neighbours, IPVS); and what a cluster of services needs between its machines (Raft consensus, a certificate authority). They are what [shint](https://github.com/dmartsapp/shint)'s commands and [theLB](https://github.com/dmartsapp/thelb)'s data plane run underneath.
 
