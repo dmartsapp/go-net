@@ -5,7 +5,8 @@ name: Daily vulnerability check
 # after a module's last commit is found the next morning, not at the next push.
 # Each one go-net's code calls gets an issue assigned to the owner (one per
 # vulnerability, not one a day), and the report goes to Slack (secret
-# SLACK_WEBHOOK_URL) and to the run's summary page. The run fails when anything
+# SLACK_WEBHOOK_URL) and to the run's summary page, and is kept as JSON (the
+# artifact vulncheck-report) for thelb's daily check. The run fails when anything
 # is called, so it shows red. The work is in .github/scripts/vulncheck-daily.py.
 #
 # Run it by hand from the Actions tab (Run workflow), or:
@@ -56,4 +57,16 @@ jobs:
           GH_REPO: ${{ github.repository }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPORT_JSON: ${{ runner.temp }}/vulncheck-report.json
         run: python3 -B -u .github/scripts/vulncheck-daily.py
+
+      # The report as JSON, for thelb's daily check (it runs half an hour later and
+      # puts go-net's latest result in its own report). Kept on a failed run too.
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vulncheck-report
+          path: ${{ runner.temp }}/vulncheck-report.json
+          retention-days: 30
+          if-no-files-found: warn

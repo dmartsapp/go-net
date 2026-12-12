@@ -25,6 +25,8 @@ Environment:
   ASSIGNEE             who the issues are assigned to (default: farhansabbir)
   DRY_RUN              set: report only - no issues read or opened (make vulncheck-daily)
   GITHUB_STEP_SUMMARY  the run's summary page (optional)
+  REPORT_JSON          also write the report as JSON here (the workflow keeps it as the run's
+                       artifact vulncheck-report, which thelb's daily check reads)
 
 Standard library only.
 """
@@ -36,6 +38,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -266,6 +269,22 @@ def report(targets, vulns, imported, errors, issues, stale, problems, repo, run_
     return "\n".join(s), "\n".join(m) + "\n"
 
 
+def write_json(path, targets, vulns, imported, errors, issues, repo, run_url, tool, markdown):
+    """The report for other repositories' checks: status is clean, findings or error."""
+    data = {
+        "schema": 1, "repo": repo, "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "status": "findings" if vulns else ("error" if errors else "clean"),
+        "run_url": run_url, "tool": tool, "targets": targets,
+        "vulns": [{"id": vid, "summary": summary_of(v), "aliases": aliases_of(v), "module": v["module"], "fixed": v["fixed"],
+                   "where": v["where"], "issue": (issues.get(vid) or (None,))[0]} for vid, v in sorted(vulns.items())],
+        "imported": sorted(imported),
+        "errors": [{"target": t, "error": e} for t, e in errors],
+        "markdown": markdown,
+    }
+    with open(path, "w") as f:
+        json.dump(data, f, indent=2)
+
+
 def post_slack(webhook, text):
     req = urllib.request.Request(webhook, data=json.dumps({"text": text}).encode(), headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=30) as resp:
@@ -289,6 +308,8 @@ def main():
             problems.append("issues not checked: %s" % e)
 
     text, markdown = report(targets, vulns, imported, errors, issues, stale, problems, repo, run_url, tool)
+    if os.environ.get("REPORT_JSON"):
+        write_json(os.environ["REPORT_JSON"], targets, vulns, imported, errors, issues, repo, run_url, tool, markdown)
     print(markdown)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:

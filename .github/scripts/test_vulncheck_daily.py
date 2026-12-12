@@ -187,6 +187,19 @@ class VulncheckDaily(unittest.TestCase):
         self.assertEqual(calls, [])                       # gh never called
         self.assertIn("GO-2099-0001", summary)
 
+    def test_json_report_for_other_checks(self):
+        out = os.path.join(self.tmp, "report.json")
+        self.run_script(self.repo(), REPORT_JSON=out)
+        with open(out) as f:
+            r = json.load(f)
+        self.assertEqual(r["status"], "findings")
+        self.assertEqual(r["vulns"][0]["id"], "GO-2099-0001")
+        self.assertEqual(r["vulns"][0]["issue"], 42)
+        self.assertEqual(r["vulns"][0]["aliases"], ["CVE-2099-1234"])
+        self.assertIn("vuln/v0.2.1", r["vulns"][0]["where"])
+        self.assertEqual(r["imported"], ["GO-2099-0002"])
+        self.assertIn("## go-net daily vulnerability check", r["markdown"])
+
     def test_without_webhook_it_says_so(self):
         p, _, _ = self.run_script(self.repo(), SLACK_WEBHOOK_URL="")
         self.assertEqual(Slack.posts, [])
