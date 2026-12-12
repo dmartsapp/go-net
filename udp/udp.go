@@ -31,24 +31,48 @@ import (
 
 // Defaults for a Prober's zero fields, and the largest payload.
 const (
-	DefaultTimeout     = 5 * time.Second
-	DefaultInterval    = time.Second
+	// DefaultTimeout (5 seconds) is how long a probe waits for a reply when
+	// [Prober.Timeout] is zero. A probe that times out is [OpenFiltered].
+	DefaultTimeout = 5 * time.Second
+
+	// DefaultInterval (1 second) is the time between Run's probes when
+	// [Prober.Interval] is zero.
+	DefaultInterval = time.Second
+
+	// DefaultMaxInFlight (256) is how many of Run's probes may wait for a
+	// reply at once when [Prober.MaxInFlight] is zero; each holds a socket.
 	DefaultMaxInFlight = 256
 
-	// MaxPayload is the most one datagram carries: 65535 less the 8-byte UDP
-	// header and the 20-byte IPv4 header.
+	// MaxPayload (65507 bytes) is the most one datagram carries: 65535, the
+	// largest IPv4 datagram, less the 20-byte IPv4 header and the 8-byte UDP
+	// header. A payload over the path MTU (1472 bytes on 1500-byte Ethernet)
+	// is fragmented on the way.
 	MaxPayload = 65507
 )
 
 // Prober holds the settings for probing ports. Its zero value is ready to use:
-// it sends an empty datagram. Neither Probe nor Run changes it, so several
-// goroutines can use one Prober at the same time.
+// it sends an empty datagram, once a second ([DefaultInterval]) until the
+// context ends, and waits up to 5 seconds ([DefaultTimeout]) for each reply.
+// Neither Probe nor Run changes it, so several goroutines can use one Prober
+// at the same time.
+//
+// Many services answer only a datagram they understand (a DNS query, an NTP
+// request, ...), so set Payload to one for an answer, and Open, to mean
+// something.
+//
+// Run checks the fields before it sends anything and returns an error for a
+// negative Count, Timeout, Jitter or MaxInFlight, a Payload longer than
+// [MaxPayload], or (with no Payload) a Size outside 0 to MaxPayload. Probe
+// does not: it treats a Timeout that is not positive as DefaultTimeout, and
+// fails the probe for a Payload that is too long.
 type Prober struct {
-	// Payload is sent, as it is, in every probe. When it is nil, Size bytes
-	// of filler are sent instead.
+	// Payload is sent, as it is, in every probe; at most MaxPayload bytes.
+	// [ParseHex] reads one written as hex. When it is nil, Size bytes of
+	// filler are sent instead.
 	Payload []byte
 
-	// Size is the number of filler bytes when Payload is nil.
+	// Size is the number of filler bytes (the letter 'd') sent when Payload
+	// is nil: 0 to MaxPayload. 0 sends an empty datagram.
 	Size int
 
 	// Count is how many probes Run sends to each destination. 0 means until
@@ -106,6 +130,8 @@ const (
 	Failed
 )
 
+// String is the state's name, as nmap writes it: "open", "closed",
+// "open|filtered" or "failed".
 func (s State) String() string {
 	switch s {
 	case Open:
@@ -131,7 +157,12 @@ type Result struct {
 	Err   error         // why the probe failed, when State is Failed
 }
 
-// String formats r on one line.
+// String formats r on one line, with the time in milliseconds:
+//
+//	192.0.2.53:53 open: 29 bytes sent, 45 received in 12.345ms
+//	192.0.2.53:9 closed after 0.512ms
+//	192.0.2.53:161 open|filtered after 5000.123ms
+//	192.0.2.53:53 failed after 0.010ms: <the error>
 func (r Result) String() string {
 	took := fmt.Sprintf("%.3fms", float64(r.Took)/float64(time.Millisecond))
 	switch r.State {
@@ -150,8 +181,19 @@ func (p *Prober) payload() []byte {
 	return bytes.Repeat([]byte{'d'}, max(p.Size, 0))
 }
 
-// Probe sends one datagram to dst and waits for a reply. ctx ends the probe
-// early (it then fails with ctx's error); Timeout limits the wait.
+// Probe sends one datagram to dst and waits for a reply. It needs no
+// privilege. An IPv4-mapped IPv6 address is probed as IPv4.
+//
+// The socket is connected to dst, so only a datagram from dst's address and
+// port counts as a reply (a server that answers from another address is not
+// seen), and the first one is kept in [Result.Reply]. An ICMP "port
+// unreachable" for the datagram makes the probe [Closed].
+//
+// Probe never returns an error of its own: every outcome is in the [Result]'s
+// State, and Err says why for [Failed]. [Prober.Timeout] limits the wait; ctx
+// ends the probe early, and it then fails with ctx's error, since nothing is
+// known about the port. A zero dst address, a Payload longer than
+// [MaxPayload] or an error from [Prober.Source] fails the probe.
 func (p *Prober) Probe(ctx context.Context, dst netip.AddrPort) Result {
 	return p.probe(ctx, dst, p.payload())
 }
@@ -233,8 +275,16 @@ func (p *Prober) probe(ctx context.Context, dst netip.AddrPort, payload []byte) 
 //
 // When ctx ends first, Run stops sending, abandons the probes still waiting,
 // and returns at once with those that had finished and ctx's error; the
-// abandoned ones are left out. Any other error means nothing was sent.
-// Destinations given more than once are probed once.
+// abandoned ones are left out.
+//
+// Any other error means nothing was sent: a field is out of range (see
+// [Prober]), dsts is empty, or one of them is the zero netip.AddrPort.
+// Destinations given more than once are probed once, and an IPv4-mapped IPv6
+// address counts as its IPv4 address.
+//
+// With a Count, Run returns once every probe has finished, with a nil error
+// whatever the probes found: len(results) is Count times the number of
+// distinct destinations.
 func (p *Prober) Run(ctx context.Context, dsts ...netip.AddrPort) ([]Result, error) {
 	switch {
 	case p.Count < 0:

@@ -20,7 +20,10 @@ type Stats struct {
 	Min, Avg, Max, StdDev time.Duration
 }
 
-// Summarize sums up the results of a run.
+// Summarize sums up the results of a run, such as [Prober.Run] returns,
+// counting each State. Results for several destinations are summed
+// together; pass one destination's results to sum up only it. Summarize of
+// no results is the zero Stats.
 func Summarize(results []Result) Stats {
 	var s Stats
 	var sum float64
@@ -60,7 +63,11 @@ func Summarize(results []Result) Stats {
 	return s
 }
 
-// String formats s on one line.
+// String formats s on one line, with times in milliseconds:
+//
+//	3 probes, 2 open, 0 closed, 1 open|filtered, 0 failed, reply min/avg/max/stddev 10.112/11.034/12.481/0.981 ms
+//
+// The reply part is left out when no probe was open.
 func (s Stats) String() string {
 	out := fmt.Sprintf("%d probes, %d open, %d closed, %d open|filtered, %d failed", s.Probes, s.Open, s.Closed, s.OpenFiltered, s.Failed)
 	if s.Open > 0 {
