@@ -27,14 +27,30 @@ import (
 
 // Defaults for a Checker's zero fields.
 const (
-	DefaultTimeout     = 5 * time.Second
-	DefaultInterval    = time.Second
+	// DefaultTimeout (5 seconds) is how long an attempt waits for the
+	// connection to open when [Checker.Timeout] is zero. An attempt that
+	// times out is [Filtered].
+	DefaultTimeout = 5 * time.Second
+
+	// DefaultInterval (1 second) is the time between Run's attempts when
+	// [Checker.Interval] is zero.
+	DefaultInterval = time.Second
+
+	// DefaultMaxInFlight (256) is how many of Run's attempts may wait for a
+	// connection at once when [Checker.MaxInFlight] is zero: well under the
+	// usual limit of 1024 open files.
 	DefaultMaxInFlight = 256
 )
 
-// Checker holds the settings for checking ports. Its zero value is ready to use.
-// Neither Check nor Run changes it, so several goroutines can use one Checker at
-// the same time.
+// Checker holds the settings for checking ports. Its zero value is ready to
+// use: Run tries each destination once a second ([DefaultInterval]) until the
+// context ends, each attempt waiting up to 5 seconds ([DefaultTimeout]).
+// Neither Check nor Run changes it, so several goroutines can use one Checker
+// at the same time.
+//
+// Run checks the fields before it starts and returns an error for a negative
+// Count, Timeout, Jitter or MaxInFlight. Check does not: it treats a Timeout
+// that is not positive as DefaultTimeout and uses only Timeout and Source.
 type Checker struct {
 	// Count is how many attempts Run makes to each destination. 0 means until
 	// the context ends.
@@ -88,9 +104,15 @@ type Result struct {
 	Err   error          // nil when the port accepted the connection
 }
 
-// Check makes one attempt: it opens a TCP connection to dst and closes it
-// straight away. ctx ends the attempt early (its error is then the Result's);
-// Timeout limits it.
+// Check makes one attempt: it opens a TCP connection to dst (the three-way
+// handshake, nothing sent over it) and closes it straight away. It needs no
+// privilege. An IPv4-mapped IPv6 address is connected to as IPv4.
+//
+// Check never returns an error of its own: every outcome is in the [Result],
+// whose [Result.State] sorts it into open, closed, filtered, unreachable or
+// failed. [Checker.Timeout] limits the attempt; ctx ends it early, and its
+// error is then the Result's. A zero dst address fails the attempt, as does
+// an error from [Checker.Source].
 func (c *Checker) Check(ctx context.Context, dst netip.AddrPort) Result {
 	dst = netip.AddrPortFrom(dst.Addr().Unmap(), dst.Port())
 	r := Result{Addr: dst, Seq: 1, Start: time.Now()}
@@ -140,8 +162,14 @@ func (c *Checker) Check(ctx context.Context, dst netip.AddrPort) Result {
 // When ctx ends first, Run stops starting attempts, abandons the ones still
 // waiting, and returns at once with those that had finished and ctx's error;
 // the abandoned attempts are left out, as they neither succeeded nor failed.
-// Any other error means nothing was attempted. Destinations given more than
-// once are checked once.
+// Any other error means nothing was attempted: a field is out of range (see
+// [Checker]), dsts is empty, or one of them is the zero netip.AddrPort.
+// Destinations given more than once are checked once, and an IPv4-mapped IPv6
+// address counts as its IPv4 address.
+//
+// With a Count, Run returns once every attempt has finished, with a nil error
+// whatever the attempts found: len(results) is Count times the number of
+// distinct destinations.
 func (c *Checker) Run(ctx context.Context, dsts ...netip.AddrPort) ([]Result, error) {
 	if err := c.check(); err != nil {
 		return nil, err
@@ -291,8 +319,10 @@ func distinct(dsts []netip.AddrPort) ([]netip.AddrPort, error) {
 	return out, nil
 }
 
-// String formats r on one line: "192.0.2.10:443 open in 12.345ms", or the state
-// and the error.
+// String formats r on one line, with the time in milliseconds:
+//
+//	192.0.2.10:443 open in 12.345ms
+//	192.0.2.10:25 closed after 0.512ms: dial tcp4 192.0.2.10:25: connect: connection refused
 func (r Result) String() string {
 	took := fmt.Sprintf("%.3fms", float64(r.Took)/float64(time.Millisecond))
 	if r.Err == nil {
@@ -320,6 +350,8 @@ const (
 	Failed
 )
 
+// String is the state's name in lower case: "open", "closed", "filtered",
+// "unreachable" or "failed".
 func (s State) String() string {
 	switch s {
 	case Open:
@@ -334,7 +366,11 @@ func (s State) String() string {
 	return "failed"
 }
 
-// State says what the attempt found.
+// State says what the attempt found, from Err: nil is [Open]; "connection
+// refused" is [Closed]; "no route to host" or "network unreachable" is
+// [Unreachable]; a timeout (Checker.Timeout, or a ctx deadline) is
+// [Filtered]; anything else, a cancelled ctx included, is [Failed]. It reads
+// the system's own error numbers, so it works the same on Windows.
 func (r Result) State() State {
 	var ne net.Error
 	switch {
