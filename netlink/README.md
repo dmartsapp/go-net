@@ -39,6 +39,7 @@ for _, m := range msgs {
 ```
 
 - **`Execute(protocol, Request)`** opens a socket, sends one request, collects the answer until the kernel says it is done, and closes the socket. `Request.Flags` takes `FlagDump` for a dump and `FlagAck` to have a change confirmed. The kernel's errors come back as `syscall.Errno`, so `errors.Is(err, syscall.EEXIST)` works. Use the protocol constants `Route`, `Netfilter` and `Generic`.
+- **Always set `FlagAck` on a change.** The kernel says nothing when a change works unless asked to, so without it `Execute` waits `ReceiveTimeout` and fails with `EAGAIN` although the change was made. `Pipeline` and `Genl.Do` add it themselves.
 - **`Dial(protocol)`** keeps a socket for many requests. `Conn.Execute` works as above.
 - **`Conn.Pipeline(reqs, window)`** sends many requests without waiting for each answer. A window of them goes out, then their answers are read, and so on. It returns one error per request, `nil` for those that worked. This is how [addr](../addr)'s `PutAllAsRoot` renews thousands of address leases every few seconds on one socket.
 - **`ReceiveTimeout`** (5 s) bounds every read, so a kernel that never answers cannot hang the caller.
