@@ -16,8 +16,10 @@ import (
 	"time"
 )
 
-// NewSecret makes a cluster secret: 32 random bytes, as 43 characters of
-// URL-safe base64. Make it once, and give every member the same one.
+// NewSecret makes a cluster secret: 32 bytes from crypto/rand, as 43
+// characters of URL-safe base64 without padding. Make it once, and give every
+// member the same one; anyone with it can join the cluster, read every change
+// and propose, so keep it as a password.
 func NewSecret() string {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b) // never fails (crypto/rand)

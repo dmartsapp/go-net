@@ -18,7 +18,15 @@ import (
 	hraft "github.com/hashicorp/raft"
 )
 
-// Node is this machine's member of the cluster.
+// Node is this machine's member of the cluster, as [Start] returns it. Its
+// methods are safe for concurrent use, except that [Node.Leadership]'s
+// channel has one reader. Close it (or Leave) when done.
+//
+// Timing is HashiCorp Raft's default: a leader that stops is noticed and
+// replaced in about one to two seconds (1 s heartbeat and election
+// timeouts), and a member takes a snapshot every 2 minutes if at least 8192
+// changes were applied since the last one, keeping the 10240 changes before
+// it in the log for members that fall behind.
 type Node struct {
 	id, addr string
 	r        *hraft.Raft
@@ -35,8 +43,19 @@ type Node struct {
 }
 
 // Start starts this machine's member: it listens, then either starts a new
-// cluster (no Join, nothing in Dir) or joins one through Join - waiting, until
-// ctx is done, for a member to let it in.
+// cluster (no Join, nothing in Dir), carries on as the member Dir holds (a
+// restart, which the cluster knows), or joins one through Join - asking each
+// address in turn, following them to the leader, and trying again every 200
+// milliseconds until a member lets it in or ctx is done. A member already in
+// the cluster at the same address but with another ID (its former self, from
+// before a restart without Dir) is replaced. ctx bounds only the start; the
+// Node runs until Close.
+//
+// The errors: [ErrNoState]; [ErrNoSecurity] or [ErrShortSecret]; a TLS config
+// without RootCAs or ClientCAs; the port taken or Listen unusable; Dir not
+// writable, held by another process (after 2 seconds), or holding another
+// member's ID than Config.ID; and a join that did not happen before ctx was
+// done, which wraps ctx's error. On error nothing is left running.
 func Start(ctx context.Context, cfg Config) (*Node, error) {
 	if cfg.State == nil {
 		return nil, ErrNoState
@@ -311,8 +330,17 @@ func (e applyError) Error() string { return e.msg }
 func (e applyError) Unwrap() error { return e.err }
 
 // Propose has the cluster apply a change, and returns what the state machine
-// returned on the leader - its error included. It goes to the leader, from
-// any member, and waits through an election until ctx is done.
+// returned on the leader. It goes to the leader, from any member, and waits
+// through an election until ctx is done; without a deadline on ctx, the leader
+// waits at most 10 seconds for the change to be committed. Every member
+// applies it, in the same order as every other change.
+//
+// An error the state machine's Apply returned is returned too, with the
+// result: on the leader it is Apply's own error, so errors.Is works; from
+// another member it carries Apply's message only. Other errors mean the change
+// may or may not have been applied: [ErrTooLarge] (not sent), [ErrClosed],
+// ctx ending (wrapped), or the cluster failing to commit it in time. Make
+// changes safe to apply twice when a caller retries them.
 func (n *Node) Propose(ctx context.Context, change []byte) ([]byte, error) {
 	if len(change) > MaxChange {
 		return nil, ErrTooLarge
@@ -354,27 +382,34 @@ func (n *Node) Propose(ctx context.Context, change []byte) ([]byte, error) {
 	}
 }
 
-// ID is this member's ID.
+// ID is this member's ID: [Config.ID] (with its random suffix without Dir), or the one made for it.
 func (n *Node) ID() string { return n.id }
 
-// Addr is the address other members reach this one at.
+// Addr is the address other members reach this one at, host:port, as
+// [Config.Advertise] gives it or Start worked it out.
 func (n *Node) Addr() string { return n.addr }
 
-// Leader is the leader's ID and address, "" while there is none.
+// Leader is the leader's ID and address as this member knows them, "" for
+// both while there is none (during an election, or when this member is cut
+// off from the majority).
 func (n *Node) Leader() (id, addr string) {
 	a, i := n.r.LeaderWithID()
 	return string(i), string(a)
 }
 
-// IsLeader says whether this member leads.
+// IsLeader reports whether this member leads now. Leadership can change at
+// any moment; to act only while leading, follow [Node.Leadership].
 func (n *Node) IsLeader() bool { return n.r.State() == hraft.Leader }
 
 // Leadership tells when this member becomes the leader (true) and stops being
 // it (false). It holds the latest change only: a reader that falls behind gets
-// where things stand, not every step. One reader.
+// where things stand, not every step. One reader; it is never closed, so stop
+// reading when the Node is closed.
 func (n *Node) Leadership() <-chan bool { return n.lead }
 
-// WaitLeader waits until the cluster has a leader, and returns it.
+// WaitLeader waits until the cluster has a leader, checking every 50
+// milliseconds, and returns its ID and address. When ctx is done first the
+// error wraps ctx's error.
 func (n *Node) WaitLeader(ctx context.Context) (id, addr string, err error) {
 	for {
 		if id, addr = n.Leader(); addr != "" {
@@ -388,7 +423,10 @@ func (n *Node) WaitLeader(ctx context.Context) (id, addr string, err error) {
 	}
 }
 
-// Members is the cluster's members, as this member knows them.
+// Members is the cluster's members, as this member knows them (the latest
+// membership it has seen), with the one it believes leads marked. A member
+// that is down is still a member until removed. The error is Raft's, after
+// Close for one.
 func (n *Node) Members() ([]Member, error) {
 	f := n.r.GetConfiguration()
 	if err := f.Error(); err != nil {
@@ -402,8 +440,12 @@ func (n *Node) Members() ([]Member, error) {
 	return out, nil
 }
 
-// Remove takes a member out of the cluster - one that is gone for good, so
-// it no longer counts towards the majority.
+// Remove takes the member with ID id out of the cluster - one that is gone
+// for good, so it no longer counts towards the majority. It goes to the
+// leader from any member, waiting for one until ctx is done. Removing the
+// leader makes the others elect a new one; an ID that is no member is no
+// error. A member removed while running stops taking part. Without a deadline
+// on ctx it waits at most 10 seconds.
 func (n *Node) Remove(ctx context.Context, id string) error {
 	if n.IsLeader() {
 		return n.r.RemoveServer(hraft.ServerID(id), 0, deadline(ctx)).Error()
@@ -421,7 +463,10 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 	return err
 }
 
-// Leave takes this member out of the cluster, then closes it.
+// Leave takes this member out of the cluster, as [Node.Remove] would, then
+// closes it, so the others no longer count it. The error is Remove's, or
+// else Close's; the member is closed either way. With Dir, the directory
+// still holds the old state: remove it before starting a new member there.
 func (n *Node) Leave(ctx context.Context) error {
 	err := n.Remove(ctx, n.id)
 	if cerr := n.Close(); err == nil {
@@ -439,8 +484,10 @@ func (n *Node) closed() bool {
 	}
 }
 
-// Close stops this member, without leaving the cluster: the others count it
-// as down until it is back, or removed.
+// Close stops this member, without leaving the cluster: the others count it as
+// down until it is back, or removed. It closes the port, the connections and
+// the files in Dir; after it, Propose returns [ErrClosed]. Calling it again
+// returns the first call's result.
 func (n *Node) Close() error {
 	n.closeOnce.Do(func() {
 		close(n.stop)
