@@ -16,23 +16,36 @@ import (
 
 // Defaults for a Pinger's zero fields, and the largest payload.
 const (
+	// DefaultInterval (1 second) is the time between rounds when
+	// [Pinger.Interval] is zero, as ping(8)'s default.
 	DefaultInterval = time.Second
 
-	// FloodInterval is the longest wait between rounds when Pinger.Interval
-	// is negative, for requests that are not answered sooner.
-	FloodInterval  = 10 * time.Millisecond
+	// FloodInterval (10 milliseconds) is the longest wait between rounds when
+	// [Pinger.Interval] is negative, for requests that are not answered
+	// sooner: at most 100 rounds a second.
+	FloodInterval = 10 * time.Millisecond
+
+	// DefaultTimeout (1 second) is how long each request waits for its reply
+	// when [Pinger.Timeout] is zero.
 	DefaultTimeout = time.Second
 
-	// MaxSize is the largest Pinger.Size: what fits in one IPv4 datagram after
-	// the IPv4 and ICMP headers. A request larger than the path MTU allows
-	// (1472 bytes of payload on Ethernet) is fragmented on the way.
+	// MaxSize (65507 bytes) is the largest [Pinger.Size]: 65535, the largest
+	// IPv4 datagram, less the 20-byte IPv4 header and the 8-byte ICMP header.
+	// A request larger than the path MTU allows (1472 bytes of payload on
+	// 1500-byte Ethernet) is fragmented on the way, and may be dropped where
+	// fragments are.
 	MaxSize = 65507
 )
 
 // Pinger holds the settings for pinging. Its zero value is ready to use: it
-// pings until the context ends, once a second, waits a second for each reply,
-// and sends no payload. Run does not change the Pinger, so several goroutines
-// can use one Pinger at the same time.
+// pings until the context ends, once a second ([DefaultInterval]), waits a
+// second for each reply ([DefaultTimeout]), and sends no payload (ping(8)
+// sends 56 bytes; set Size for that). Run does not change the Pinger, so
+// several goroutines can use one Pinger at the same time.
+//
+// Run checks the fields before it sends anything and returns an error for a
+// negative Count, Timeout or Jitter, a Size outside 0 to [MaxSize], or a
+// HopLimit outside 0 to 255.
 type Pinger struct {
 	// Count is how many echo requests to send to each address. 0 means until
 	// the context ends.
@@ -113,7 +126,13 @@ type Reply struct {
 	Err error
 }
 
-// String formats r on one line, like a line of ping(8).
+// String formats r on one line, like a line of ping(8):
+//
+//	192.0.2.1 seq=1 bytes=56 ttl=57 time=12.345ms
+//	192.0.2.1 seq=2: no reply
+//
+// The ttl part is left out when TTL is 0; for a failed request the error
+// follows the sequence number.
 func (r Reply) String() string {
 	if r.Err != nil {
 		return fmt.Sprintf("%s seq=%d: %v", r.Addr, r.Seq, r.Err)
@@ -126,12 +145,23 @@ func (r Reply) String() string {
 }
 
 // Run pings every address in addrs, Count times each, and returns every
-// request's outcome in the order they finished.
+// request's outcome in the order they finished. IPv4 and IPv6 addresses can
+// be mixed; an IPv4-mapped IPv6 address (::ffff:192.0.2.1) is pinged as IPv4,
+// and addresses given more than once are pinged once.
 //
-// When ctx ends first, Run returns at once with the requests that had
-// finished and ctx's error; requests still waiting for a reply are left out.
-// Any other error means nothing was sent: the Pinger's settings or addrs are
-// not usable. Addresses given more than once are pinged once.
+// With a Count, Run returns once every request has ended: len(replies) is
+// Count times the number of distinct addresses, and the error is nil even if
+// every request was lost. A failed request is a [Reply] whose Err is set, not
+// an error of Run; a family whose socket cannot be opened gives each of its
+// requests a [*SocketError] while other families are still pinged.
+//
+// When ctx ends first (always, with Count 0), Run returns at once with the
+// requests that had finished and ctx's error (context.Canceled or
+// context.DeadlineExceeded); requests still waiting for a reply are left out.
+//
+// Any other error means nothing was sent: the Pinger's fields are out of
+// range (see [Pinger]), addrs is empty, or one of them is the zero
+// netip.Addr.
 func (p *Pinger) Run(ctx context.Context, addrs ...netip.Addr) ([]Reply, error) {
 	if err := p.check(); err != nil {
 		return nil, err

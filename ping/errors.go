@@ -7,8 +7,9 @@ import (
 	"strings"
 )
 
-// ErrNoReply is a request's error when nothing came back within
-// Pinger.Timeout.
+// ErrNoReply is a request's error ([Reply.Err]) when nothing came back within
+// [Pinger.Timeout]: the host is down, a firewall drops ICMP, or the reply was
+// lost. Test for it with errors.Is.
 var ErrNoReply = errors.New("no reply")
 
 // SocketError is a request's error when no ICMP socket could be opened for its
@@ -21,6 +22,9 @@ type SocketError struct {
 	RawErr error  // why the raw socket failed; nil if not tried
 }
 
+// Error says which family failed and why each socket did, as in
+// "cannot open an ICMP socket for IPv4: permission denied; raw socket:
+// operation not permitted".
 func (e *SocketError) Error() string {
 	var b strings.Builder
 	b.WriteString("cannot open an ICMP socket for " + e.Family)
@@ -38,8 +42,9 @@ func (e *SocketError) Error() string {
 	return b.String()
 }
 
-// Unwrap returns the errors behind e, so errors.Is can find a system error
-// such as syscall.EPROTONOSUPPORT or syscall.EACCES in it.
+// Unwrap returns the errors behind e (Err and RawErr, those not nil), so
+// errors.Is can find a system error such as syscall.EPROTONOSUPPORT or
+// syscall.EACCES in it.
 func (e *SocketError) Unwrap() []error {
 	var errs []error
 	for _, err := range []error{e.Err, e.RawErr} {
@@ -59,6 +64,10 @@ type ICMPError struct {
 	MTU        int        // the next-hop MTU, for "fragmentation needed" and "packet too big"
 }
 
+// Error describes the message in words, with the MTU and sender when known,
+// as in "destination unreachable: host unreachable from 192.0.2.254" or
+// "packet too big (MTU 1280) from 2001:db8::1". A type or code it does not
+// know is given as numbers.
 func (e *ICMPError) Error() string {
 	s := e.describe()
 	if e.MTU > 0 {
@@ -70,7 +79,11 @@ func (e *ICMPError) Error() string {
 	return s
 }
 
-// Unreachable reports whether e is a "destination unreachable" message.
+// Unreachable reports whether e is a "destination unreachable" message (ICMP
+// type 3, ICMPv6 type 1); Code says why (host, network, port,
+// administratively prohibited, ...). Note that IPv4's "fragmentation needed"
+// is a destination unreachable too, so both Unreachable and TooBig report
+// true for it.
 func (e *ICMPError) Unreachable() bool {
 	if e.IPv6 {
 		return e.Type == 1
@@ -78,8 +91,10 @@ func (e *ICMPError) Unreachable() bool {
 	return e.Type == 3
 }
 
-// TimeExceeded reports whether e is a "time exceeded" message: the request ran
-// out of hops (Code 0), or its fragments were not all reassembled (Code 1).
+// TimeExceeded reports whether e is a "time exceeded" message (ICMP type 11,
+// ICMPv6 type 3): the request ran out of hops (Code 0; see
+// [Pinger.HopLimit]), or its fragments were not all reassembled in time
+// (Code 1).
 func (e *ICMPError) TimeExceeded() bool {
 	if e.IPv6 {
 		return e.Type == 3
@@ -88,8 +103,9 @@ func (e *ICMPError) TimeExceeded() bool {
 }
 
 // TooBig reports whether the request was too big for a link on the way:
-// "fragmentation needed" for IPv4, "packet too big" for IPv6. MTU holds the
-// link's MTU when the router said.
+// "fragmentation needed" for IPv4 (type 3, code 4), "packet too big" for IPv6
+// (type 2). MTU holds the link's MTU when the router said; a request of at
+// most MTU less 28 bytes (IPv4) or 48 bytes (IPv6) of [Pinger.Size] fits.
 func (e *ICMPError) TooBig() bool {
 	if e.IPv6 {
 		return e.Type == 2

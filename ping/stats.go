@@ -16,7 +16,10 @@ type Stats struct {
 	Min, Avg, Max, StdDev time.Duration
 }
 
-// Summarize sums up the replies of a run.
+// Summarize sums up the replies of a run, such as [Pinger.Run] returns: every
+// reply counts as sent, and those with a nil Err as received. Replies to
+// several addresses are summed together; to sum up one address, pass only
+// its replies. Summarize of no replies is the zero Stats.
 func Summarize(replies []Reply) Stats {
 	var s Stats
 	var sum float64
@@ -51,7 +54,8 @@ func Summarize(replies []Reply) Stats {
 // Lost is the number of requests without an echo reply.
 func (s Stats) Lost() int { return s.Sent - s.Received }
 
-// Loss is the share of requests without an echo reply, in percent.
+// Loss is the share of requests without an echo reply, in percent: 0 to 100
+// (25 means one in four was lost). It is 0 when nothing was sent.
 func (s Stats) Loss() float64 {
 	if s.Sent == 0 {
 		return 0
@@ -59,7 +63,12 @@ func (s Stats) Loss() float64 {
 	return 100 * float64(s.Lost()) / float64(s.Sent)
 }
 
-// String formats s like the last lines of ping(8), on one line.
+// String formats s like the last lines of ping(8), on one line, with times in
+// milliseconds:
+//
+//	4 sent, 3 received, 25% loss, rtt min/avg/max/stddev 10.112/11.034/12.481/0.981 ms
+//
+// The rtt part is left out when nothing was received.
 func (s Stats) String() string {
 	out := fmt.Sprintf("%d sent, %d received, %.4g%% loss", s.Sent, s.Received, s.Loss())
 	if s.Received > 0 {
