@@ -71,23 +71,37 @@ func add(name string, c create, info []byte) (Link, error) {
 }
 
 // AddDummyAsRoot creates a dummy interface: one that takes addresses and drops
-// what is sent through it. It fails (syscall.EEXIST) if the name is taken.
-// It needs root (CAP_NET_ADMIN).
+// what is sent through it, the usual home of a virtual IP that must be local
+// but not on a wire. It applies [NoARP], [Down] and [Index]; the other options
+// are ignored. It returns the interface as the kernel made it (its Index,
+// MTU 1500, a random hardware address).
+//
+// name is at most 15 bytes (IFNAMSIZ less the NUL), without "/" or spaces;
+// the kernel refuses another (syscall.EINVAL or syscall.ERANGE). It fails with syscall.EEXIST if the name (or the Index) is taken.
+// It needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func AddDummyAsRoot(name string, opts ...Option) (Link, error) {
 	return add(name, options(opts), netlink.AppendAttr(nil, iflaInfoKind, []byte("dummy")))
 }
 
 // AddWireGuardAsRoot creates a WireGuard interface, without keys or peers: the
-// wg package configures it. It needs the wireguard kernel module (in Linux
-// since 5.6), and root (CAP_NET_ADMIN).
+// wg package configures it. It applies [NoARP], [Down] and [Index]; a
+// WireGuard interface has no hardware address, and MTU 1420.
+//
+// It needs the wireguard kernel module (in Linux since 5.6; the kernel loads
+// it on demand), and fails with syscall.EOPNOTSUPP without it. name is at most 15 bytes (IFNAMSIZ less the NUL), without "/" or spaces;
+// the kernel refuses another (syscall.EINVAL or syscall.ERANGE). It
+// fails with syscall.EEXIST if the name is taken. It needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func AddWireGuardAsRoot(name string, opts ...Option) (Link, error) {
 	return add(name, options(opts), netlink.AppendAttr(nil, iflaInfoKind, []byte("wireguard")))
 }
 
-// AddIPIPExternalAsRoot creates an IP-in-IP tunnel in collect-metadata mode: it
-// takes IP-in-IP packets from any sender and unwraps them (one such interface
-// per network namespace).
-// It needs root (CAP_NET_ADMIN).
+// AddIPIPExternalAsRoot creates an IP-in-IP tunnel in collect-metadata
+// ("external") mode: it takes IP-in-IP packets (IP protocol 4) from any sender
+// and unwraps them, which is what an IPVS backend behind tunnel forwarding
+// needs. A network namespace can have only one: a second fails with
+// syscall.EEXIST. It applies [NoARP], [Down] and [Index]. It needs the ipip
+// kernel module (loaded on demand). name is at most 15 bytes (IFNAMSIZ less the NUL), without "/" or spaces;
+// the kernel refuses another (syscall.EINVAL or syscall.ERANGE). It needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func AddIPIPExternalAsRoot(name string, opts ...Option) (Link, error) {
 	info := netlink.AppendAttr(nil, iflaInfoKind, []byte("ipip"))
 	info = netlink.AppendNested(info, iflaInfoData, netlink.AppendAttr(nil, iflaIPTunCollectMeta, nil))
@@ -97,8 +111,15 @@ func AddIPIPExternalAsRoot(name string, opts ...Option) (Link, error) {
 var errIPIPFamily = errors.New("iface: an IP-in-IP tunnel's ends are IPv4 addresses")
 
 // AddIPIPAsRoot creates a point-to-point IP-in-IP tunnel to remote, an IPv4
-// address. LocalEnd and TTL are optional.
-// It needs root (CAP_NET_ADMIN).
+// address: what is routed into the interface is wrapped in an IPv4 packet to
+// remote. [LocalEnd] sets the outer source address and [TTL] the outer TTL;
+// [NoARP], [Down] and [Index] apply too.
+//
+// It fails before anything is sent if remote, or the LocalEnd, is not an IPv4
+// address (an IPv4-mapped IPv6 address counts as IPv4). It needs the ipip
+// kernel module (loaded on demand). name is at most 15 bytes (IFNAMSIZ less the NUL), without "/" or spaces;
+// the kernel refuses another (syscall.EINVAL or syscall.ERANGE). It fails with syscall.EEXIST if
+// the name is taken. It needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func AddIPIPAsRoot(name string, remote netip.Addr, opts ...Option) (Link, error) {
 	t := options(opts)
 	if !remote.Unmap().Is4() || (t.local.IsValid() && !t.local.Unmap().Is4()) {
@@ -116,10 +137,16 @@ func AddIPIPAsRoot(name string, remote netip.Addr, opts ...Option) (Link, error)
 }
 
 // AddVethAsRoot creates a pair of virtual Ethernet interfaces: what one sends,
-// the other receives. The other end is named by Peer, or is name with "p"
-// added. The options apply to both, but Index to name only and PeerIndex to
-// the peer only. It returns name's Link; ByName finds the peer's.
-// It needs root (CAP_NET_ADMIN).
+// the other receives, the usual way to join two network namespaces. The other
+// end is named by [Peer], or is name with "p" added (veth0 and veth0p). [NoARP]
+// and [Down] apply to both ends, [Index] to name only and [PeerIndex] to the
+// peer only. Both ends come up unless Down is given.
+//
+// It returns name's Link; [ByName] finds the peer's. name is at most 15 bytes (IFNAMSIZ less the NUL), without "/" or spaces;
+// the kernel refuses another (syscall.EINVAL or syscall.ERANGE). The same goes for
+// the peer's name. It fails with syscall.EEXIST if either name is taken. If
+// the pair was created but the peer could not be brought up, the Link is
+// returned together with that error. It needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func AddVethAsRoot(name string, opts ...Option) (Link, error) {
 	c := options(opts)
 	peer := c.peer
@@ -160,22 +187,34 @@ func set(name string, attrs []byte) error {
 	return err
 }
 
-// SetMTUAsRoot sets the interface's MTU (syscall.EINVAL if it is out of range).
-// It needs root (CAP_NET_ADMIN).
+// SetMTUAsRoot sets the interface's MTU in bytes: the largest packet it sends,
+// IP header included (1500 on Ethernet). The range depends on the interface's
+// kind: a NIC's driver sets one, veth starts at 68, and a dummy takes any
+// value; one outside it fails with syscall.EINVAL. Below 1280 the kernel turns
+// IPv6 off on the interface. An interface that does not exist fails before
+// anything is sent, with an error that wraps net.InterfaceByName's. It needs
+// root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func SetMTUAsRoot(name string, mtu int) error {
 	v := make([]byte, 4)
 	netlink.Native.PutUint32(v, uint32(mtu))
 	return set(name, netlink.AppendAttr(nil, syscall.IFLA_MTU, v))
 }
 
-// SetHardwareAddrAsRoot sets the interface's hardware (MAC) address.
-// It needs root (CAP_NET_ADMIN).
+// SetHardwareAddrAsRoot sets the interface's hardware (MAC) address. mac must
+// be as long as the interface's kind uses (6 bytes for Ethernet, veth and
+// dummy); the kernel refuses another length (syscall.EINVAL), and a multicast
+// address (low bit of the first byte set) with syscall.EADDRNOTAVAIL. Some
+// drivers need the interface down first (syscall.EBUSY). An interface that does not exist fails before anything is sent, with an
+// error that wraps net.InterfaceByName's. It needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func SetHardwareAddrAsRoot(name string, mac net.HardwareAddr) error {
 	return set(name, netlink.AppendAttr(nil, syscall.IFLA_ADDRESS, mac))
 }
 
-// SetUpAsRoot brings the interface up, or down.
-// It needs root (CAP_NET_ADMIN).
+// SetUpAsRoot brings the interface up (up true) or down, as "ip link set
+// name up" does; nothing else about it changes. Bringing up a veth end whose
+// peer is down works, but it carries nothing (no RUNNING flag) until the peer
+// is up too. An interface that does not exist fails before anything is sent, with an
+// error that wraps net.InterfaceByName's. It needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func SetUpAsRoot(name string, up bool) error {
 	i, err := index(name)
 	if err != nil {
@@ -189,8 +228,10 @@ func SetUpAsRoot(name string, up bool) error {
 	return err
 }
 
-// DeleteAsRoot removes the interface; a veth pair goes with either end.
-// It needs root (CAP_NET_ADMIN).
+// DeleteAsRoot removes the interface and every address and route on it; a veth
+// pair goes with either end. Physical interfaces cannot be removed
+// (syscall.EOPNOTSUPP). An interface that does not exist fails before anything is sent, with an
+// error that wraps net.InterfaceByName's. It needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func DeleteAsRoot(name string) error {
 	i, err := index(name)
 	if err != nil {
@@ -200,7 +241,9 @@ func DeleteAsRoot(name string) error {
 	return err
 }
 
-// List returns every interface, with its kind.
+// List returns every interface in the network namespace, in index order,
+// with its kind ([Link.Kind]). It needs no privilege. It asks the kernel over
+// netlink, so it sees interfaces with no address and ones that are down.
 func List() ([]Link, error) {
 	msgs, err := netlink.Execute(netlink.Route, netlink.Request{Type: syscall.RTM_GETLINK, Flags: netlink.FlagDump, Body: ifinfomsg(0, 0, 0)})
 	if err != nil {
@@ -215,7 +258,9 @@ func List() ([]Link, error) {
 	return out, nil
 }
 
-// ByName is the interface called name.
+// ByName is the interface called name, exactly (case matters on Linux), with
+// its kind. It needs no privilege. A name that is no interface fails with
+// syscall.ENODEV.
 func ByName(name string) (Link, error) {
 	list, err := List()
 	if err != nil {

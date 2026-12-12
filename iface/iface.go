@@ -42,7 +42,9 @@ import (
 	"unicode"
 )
 
-// Interface is a network interface and the addresses traffic may leave it from.
+// Interface is a network interface and the addresses traffic may leave it
+// from, as [Find] found them: a snapshot, not kept up to date. Call Find again
+// to see addresses added or removed since.
 type Interface struct {
 	// Name is the interface's name as the system spells it, or the address
 	// Find was given.
@@ -54,9 +56,16 @@ type Interface struct {
 }
 
 // Find finds the interface called name, in any case (en0, eth0, "Ethernet 2"),
-// or the one that has name as its address; the Interface then holds just that
-// address. On Solaris and illumos an interface includes its logical interfaces
-// (net0:1, net0:2, ...), where those systems put some of its addresses.
+// with its IP addresses, or the one that has name as one of its addresses
+// (192.0.2.10, fe80::1); the Interface then holds just that address, and its
+// Name is the address as given. On Solaris and illumos an interface includes
+// its logical interfaces (net0:1, net0:2, ...), where those systems put some
+// of its addresses. It needs no privilege.
+//
+// The errors: a [*NotFoundError] for a name that is no interface; an error
+// for an empty name, an address this machine does not have, an interface
+// with no IP address (often one that is down), or a system that cannot list
+// its interfaces.
 func Find(name string) (*Interface, error) {
 	if name == "" {
 		return nil, errors.New("iface: no interface named")
@@ -96,9 +105,16 @@ func Find(name string) (*Interface, error) {
 	return nil, &NotFoundError{Name: name, Available: names}
 }
 
-// SourceFor picks the address to send to dst from: one of dst's family. For an
-// IPv6 destination it is a link-local address when dst is link-local, and
-// otherwise one that is not, when there is one.
+// SourceFor picks the address to send to dst from: one of dst's family, the
+// first such in Addrs. For an IPv6 destination it is a link-local address
+// (fe80::/10) when dst is link-local, and otherwise one that is not, when
+// there is one; failing that, any IPv6 address. An IPv4-mapped IPv6 dst counts
+// as IPv4.
+//
+// Its signature fits the Source field of go-net's ping, telnet, udp, web and
+// dns modules. It fails for a zero dst, or when the interface has no address
+// of dst's family ("eth0 has no IPv6 address to send from"). It does not
+// change i, so it is safe for concurrent use.
 func (i *Interface) SourceFor(dst netip.Addr) (netip.Addr, error) {
 	if !dst.IsValid() {
 		return netip.Addr{}, errors.New("iface: no destination address")
@@ -136,6 +152,10 @@ type NotFoundError struct {
 	Available []string // the interfaces there are
 }
 
+// Error names the interface asked for and lists those there are, as in
+// "no such interface eth9 (available: lo, eth0, wg0)". Characters that are not
+// printable in the name are escaped, so a name typed with control characters
+// cannot act on a terminal.
 func (e *NotFoundError) Error() string {
 	return fmt.Sprintf("no such interface %s (available: %s)", printable(e.Name), strings.Join(e.Available, ", "))
 }
