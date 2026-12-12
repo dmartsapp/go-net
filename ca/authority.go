@@ -15,20 +15,37 @@ import (
 	"time"
 )
 
-// Authority is a CA - a root, or an intermediate - and its key.
+// Authority is a CA - a root, or an intermediate - and its key: what signs
+// certificates. Make one with NewRoot, NewIntermediate, Sign with AsCA (the
+// key is then elsewhere: Load it where it is), or Load. Its zero value is not
+// a CA.
+//
+// It keeps the serial numbers it revoked, in memory, for Check, IsRevoked
+// and CRL; Save writes them (in crl.pem) and Load reads them back. It may be
+// used by several goroutines at once.
 type Authority struct {
-	Cert  *x509.Certificate
-	Key   crypto.Signer
-	Chain []*x509.Certificate // its issuers, up to the root; empty for a root
+	Cert  *x509.Certificate   // the CA's own certificate
+	Key   crypto.Signer       // the CA's private key: whoever has it can sign as the CA
+	Chain []*x509.Certificate // its issuers, nearest first, up to the root; empty for a root
 
 	mu        sync.Mutex
 	revoked   []x509.RevocationListEntry
 	crlNumber int64
 }
 
-// NewRoot makes a root CA: a self-signed certificate called name, with a new
-// key - ECDSA P-384, valid RootLife, allowing one intermediate below it -
-// unless Key, Valid, MaxPathLen, Permit or Subject say otherwise.
+// NewRoot makes a root CA: a self-signed certificate called name - its common
+// name, such as "dmarts root CA", which need not be a host name - with a new
+// key: ECDSA P-384, valid RootLife (10 years), allowing one intermediate
+// below it, signing for any name. Key, Valid, MaxPathLen, Permit and Subject
+// change that; other options are ignored.
+//
+// The certificate may sign certificates and CRLs (key usages certSign,
+// cRLSign and digitalSignature), and has a random 127-bit serial number. An
+// empty name, a malformed Permit entry or an algorithm it does not make is
+// an error.
+//
+// Keep a root's key offline: Save it, take it out only to make or renew an
+// intermediate, and let the intermediates sign everything else.
 func NewRoot(name string, opts ...Option) (*Authority, error) {
 	s := options(opts)
 	key, err := newKey(s.alg, P384)
@@ -54,9 +71,15 @@ func NewRoot(name string, opts ...Option) (*Authority, error) {
 	return &Authority{Cert: cert, Key: key}, nil
 }
 
-// NewIntermediate makes an intermediate CA under a, with a new key - ECDSA
-// P-384, valid IntermediateLife, signing end certificates only - unless the
-// options say otherwise.
+// NewIntermediate makes an intermediate CA under a, called name (its common
+// name), with a new key: ECDSA P-384, valid IntermediateLife (5 years, and
+// never beyond a's end), signing end certificates only (path length 0). Key,
+// Valid, MaxPathLen, Permit and Subject change that; other options are
+// ignored.
+//
+// It is an error when name is empty, when a is not a CA or has expired, or
+// when a's path length allows no more CAs below it (an intermediate made
+// with the defaults allows none).
 func (a *Authority) NewIntermediate(name string, opts ...Option) (*Authority, error) {
 	s := options(opts)
 	key, err := newKey(s.alg, P384)
@@ -75,15 +98,27 @@ func (a *Authority) NewIntermediate(name string, opts ...Option) (*Authority, er
 }
 
 // Issue makes an end certificate for name - and the names Also adds - with a
-// new key: ECDSA P-256, valid CertLife, for TLS servers and clients, unless
-// the options say otherwise. name is also the subject's common name, unless
-// Subject gives one.
+// new key: ECDSA P-256, valid CertLife (90 days, and never beyond a's end),
+// for TLS servers and clients. Key, Valid, Also, ServerOnly or ClientOnly,
+// and Subject change that; other options are ignored. The returned Cert
+// holds the certificate, its chain up to the root, and the new key.
+//
+// name and the names Also adds go into the certificate as DNS names, IP
+// addresses, email addresses and URIs, by their form (see the package's
+// Names); name is also the subject's common name, unless Subject gives one.
+// The certificate's key usage is digitalSignature (and keyEncipherment for
+// RSA), its extended key usages serverAuth and clientAuth, or the one
+// ServerOnly or ClientOnly leaves.
 //
 // A certificate for clients only (ClientOnly) may be for an identity that is
 // not a host name, an address, an email address or a URI - a Kubernetes user
 // such as "system:node:worker1": that name is then the common name only, and
 // the certificate needs no other. Kubernetes reads the user from the common
 // name and the groups from the organisations (Subject).
+//
+// It is an error when a name is malformed (for a server certificate, name
+// too), when there is no name at all, when a name is outside a's Permit
+// limits, and when a is not a CA or has expired.
 func (a *Authority) Issue(name string, opts ...Option) (*Cert, error) {
 	s := options(opts)
 	all := append([]string{name}, s.also...)
@@ -107,13 +142,27 @@ func (a *Authority) Issue(name string, opts ...Option) (*Cert, error) {
 	return &Cert{Leaf: cert, Chain: a.issuers(), Key: key}, nil
 }
 
-// Sign signs a certificate request (PEM or DER), made elsewhere with a key
-// that never leaves there - after checking it: its signature, that its key is
-// one this package accepts, that its names are well formed, and that this CA
+// Sign signs a certificate request (PEM or DER, as NewRequest and openssl
+// req make it), made elsewhere with a key that never leaves there - after
+// checking it: its signature, that its key is one this package accepts
+// (ErrWeakKey otherwise), that its names are well formed, and that this CA
 // may sign for them. From the request it takes the subject, the names and the
-// key, and nothing else: the CA decides the rest. With AsCA it makes an
-// intermediate CA; otherwise an end certificate (Valid, ServerOnly,
-// ClientOnly and Also apply).
+// key, and nothing else - not the key usages, nor a request to be a CA, nor
+// any other extension it asks for: the CA decides the rest.
+//
+// By default it makes an end certificate, as Issue does: valid CertLife,
+// for servers and clients; Valid, ServerOnly or ClientOnly, Also (added to
+// the request's names) and Subject (in place of the request's) apply. The
+// request's common name is a name in the certificate too if it is one;
+// otherwise ("Alice Smith", "system:node:worker1") it stays the common name
+// only. A request with a common name and no names - as Kubernetes makes for
+// its users and nodes - is signed with ClientOnly, and refused without it.
+//
+// With AsCA it makes an intermediate CA instead, as NewIntermediate does:
+// valid IntermediateLife, path length 0, unless Valid, MaxPathLen, Permit or
+// Subject say otherwise.
+//
+// The returned Cert has no Key: the key stayed with whoever made the request.
 func (a *Authority) Sign(request []byte, opts ...Option) (*Cert, error) {
 	csr, err := parseRequest(request)
 	if err != nil {
@@ -193,7 +242,9 @@ func (a *Authority) issuers() []*x509.Certificate {
 	return append([]*x509.Certificate{a.Cert}, a.Chain...)
 }
 
-// Root is the root CA at the top of a's chain - a itself, for a root.
+// Root is the root CA's certificate at the top of a's chain - a.Cert itself,
+// for a root. It is what clients and servers that trust a's certificates must
+// have (see Pool).
 func (a *Authority) Root() *x509.Certificate {
 	if len(a.Chain) == 0 {
 		return a.Cert
@@ -201,8 +252,10 @@ func (a *Authority) Root() *x509.Certificate {
 	return a.Chain[len(a.Chain)-1]
 }
 
-// Pool is a pool holding the root: what a client or server that trusts this
-// CA's certificates needs.
+// Pool is a new pool holding the root only: tls.Config's RootCAs for a client
+// that trusts this CA's certificates, or ClientCAs for a server that takes
+// client certificates from it. Intermediates are not in it: a certificate's
+// holder sends them (Cert.TLS does).
 func (a *Authority) Pool() *x509.CertPool {
 	p := x509.NewCertPool()
 	p.AddCert(a.Root())
@@ -373,12 +426,19 @@ func (a *Authority) verify(c *x509.Certificate) error {
 	return err
 }
 
-// ErrRevoked is returned by Check for a certificate this CA revoked.
+// ErrRevoked is returned by Check for a certificate this CA revoked; match it
+// with errors.Is.
 var ErrRevoked = errors.New("ca: the certificate is revoked")
 
 // Check checks a certificate this CA (or one under it) issued: that it chains
-// to the root, is valid now, and - if this CA signed it - is not revoked.
-// chain is any intermediates between it and this CA.
+// to the root through this CA's chain and the intermediates in chain (any
+// between it and this CA), that it and every certificate above it is valid
+// now, that it is within every Permit on the way, and - if this CA signed it
+// directly - that it is not revoked (ErrRevoked). It does not check what the
+// certificate is for (server or client): any key usage passes.
+//
+// A server that takes client certificates from this CA can call it from
+// tls.Config's VerifyPeerCertificate, to refuse revoked clients.
 func (a *Authority) Check(c *x509.Certificate, chain ...*x509.Certificate) error {
 	inter := x509.NewCertPool()
 	for _, x := range append(chain, a.issuers()...) {
@@ -395,8 +455,16 @@ func (a *Authority) Check(c *x509.Certificate, chain ...*x509.Certificate) error
 	return nil
 }
 
-// Revoke revokes the certificate with that serial number, from now: the next
-// CRL lists it.
+// Revoke revokes the certificate with that serial number (x509.Certificate's
+// SerialNumber), from now: Check refuses it, IsRevoked says so, and every CRL
+// made from now on lists it. Revoking a serial twice changes nothing and is
+// not an error; a nil, zero or negative serial is. It does not check that
+// this CA issued the serial.
+//
+// Revocation is kept in memory: Save the CA to keep it, and publish a new CRL
+// for clients that check one. Clients that do not check revocation keep
+// trusting a revoked certificate until it expires - one reason CertLife is
+// short.
 func (a *Authority) Revoke(serial *big.Int) error {
 	if serial == nil || serial.Sign() <= 0 {
 		return errors.New("ca: not a serial number")
@@ -412,7 +480,8 @@ func (a *Authority) Revoke(serial *big.Int) error {
 	return nil
 }
 
-// IsRevoked says whether this CA revoked the serial number.
+// IsRevoked says whether this CA revoked the serial number (Revoke, or a
+// crl.pem that Load read). serial must not be nil.
 func (a *Authority) IsRevoked(serial *big.Int) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -424,9 +493,15 @@ func (a *Authority) IsRevoked(serial *big.Int) bool {
 	return false
 }
 
-// CRL makes and signs a certificate revocation list of every certificate
-// this CA revoked, as PEM, valid CRLLife unless Valid says: publish it, and
-// make a new one before it ends. Each has a number one higher than the last.
+// CRL makes and signs a certificate revocation list (PEM, "X509 CRL") of
+// every certificate this CA revoked, with the time each was revoked: publish
+// it where clients look (a web server, a file share), and make a new one
+// before it ends. It is current from now for CRLLife (7 days) unless Valid
+// says otherwise; other options are ignored. An empty CRL, with nothing
+// revoked, is still a valid statement that nothing is.
+//
+// Each CRL has a number one higher than the last this CA made (Save and Load
+// keep the count), so clients can tell the newer of two apart.
 func (a *Authority) CRL(opts ...Option) ([]byte, error) {
 	s := options(opts)
 	life := CRLLife
@@ -451,8 +526,9 @@ func (a *Authority) CRL(opts ...Option) ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der}), nil
 }
 
-// PEM is the CA's certificate - followed by its issuers, up to the root - and
-// its key, as PKCS#8.
+// PEM is the CA's certificate followed by its issuers, up to the root (one
+// PEM block each), and its key, as unencrypted PKCS#8 ("PRIVATE KEY"). Treat
+// the key as the CA itself: whoever has it can sign as the CA.
 func (a *Authority) PEM() (cert, key []byte, err error) {
 	key, err = KeyPEM(a.Key)
 	return CertPEM(a.issuers()...), key, err
@@ -465,9 +541,16 @@ const (
 	crlFile  = "crl.pem"
 )
 
-// Save writes the CA to dir: ca.crt (the certificate and its issuers), ca.key
-// (the key, readable by its owner only) and, once anything is revoked,
-// crl.pem (a fresh CRL, which also keeps the revocations). All openssl reads.
+// Save writes the CA to dir, making dir (readable by its owner only) if it
+// is missing and replacing the files if they are there:
+//
+//	ca.crt   the CA's certificate, then its issuers up to the root (mode 0644)
+//	ca.key   its key, unencrypted PKCS#8 (mode 0600, set before the key is written)
+//	crl.pem  a new CRL, once anything is revoked or a CRL was made (mode 0644)
+//
+// crl.pem is how the revocations are kept: Load reads them back from it.
+// Writing it makes a new CRL, with the next number. openssl reads all three.
+// The key is not encrypted: keep dir somewhere only the CA's owner can read.
 func (a *Authority) Save(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("ca: %w", err)
@@ -499,7 +582,16 @@ func (a *Authority) Save(dir string) error {
 }
 
 // Load reads a CA Save wrote - or any directory with a ca.crt (the CA's
-// certificate first, then its issuers) and a ca.key, openssl's included.
+// certificate first, then its issuers, up to the root) and a ca.key (PKCS#8,
+// or the older EC and RSA forms openssl writes, unencrypted), openssl's own
+// CA included. If dir has a crl.pem signed by this CA, the revocations and
+// the CRL number in it are read back too.
+//
+// It is an error when either file is missing or unreadable, when the key is
+// not the certificate's, when the certificate is not a CA's, when the key is
+// one this package does not accept, and when crl.pem is there but is not
+// this CA's. It does not check that the CA is still valid: making a
+// certificate with an expired CA is the error.
 func Load(dir string) (*Authority, error) {
 	cb, err := os.ReadFile(filepath.Join(dir, certFile))
 	if err != nil {

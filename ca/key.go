@@ -15,7 +15,9 @@ import (
 	"fmt"
 )
 
-// NewKey makes a private key: ECDSA P-256 unless Key says otherwise.
+// NewKey makes a private key: ECDSA P-256 unless Key says otherwise (other
+// options are ignored). Use it with NewRequest, so the key never leaves the
+// machine that uses it; KeyPEM writes it out.
 func NewKey(opts ...Option) (crypto.Signer, error) {
 	return newKey(options(opts).alg, P256)
 }
@@ -46,11 +48,14 @@ func newKey(a, def Algorithm) (crypto.Signer, error) {
 
 // ErrWeakKey is returned for a key this package does not accept: RSA under
 // 3072 bits, a curve other than P-256, P-384 and P-521, ML-DSA-44, or a kind
-// it does not know.
+// it does not know (DSA, X25519, ...). AlgorithmOf, ParseKey, NewRequest,
+// Sign and every function that signs return it; match it with errors.Is.
 var ErrWeakKey = errors.New("ca: a key this CA does not accept (RSA under 3072 bits, another curve, ML-DSA-44, or unknown)")
 
-// AlgorithmOf says what a public key is, and whether it is one this package
-// accepts.
+// AlgorithmOf says what a public key is (crypto.Signer's Public(), or
+// x509.Certificate's PublicKey), and whether it is one this package accepts:
+// ErrWeakKey if not. An RSA key of 3072 bits or more is accepted and reported
+// as RSA4096.
 func AlgorithmOf(pub crypto.PublicKey) (Algorithm, error) {
 	switch k := pub.(type) {
 	case *ecdsa.PublicKey:
@@ -99,8 +104,9 @@ func keyID(pub crypto.PublicKey) ([]byte, error) {
 	return sum[:20], nil
 }
 
-// KeyPEM encodes a private key as PKCS#8 PEM ("PRIVATE KEY"), as openssl
-// writes and reads it.
+// KeyPEM encodes a private key as unencrypted PKCS#8 PEM ("PRIVATE KEY"), as
+// openssl writes and reads it. ML-DSA keys are written as their 32-byte seed.
+// It is an error for a key x509 cannot encode.
 func KeyPEM(key crypto.Signer) ([]byte, error) {
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
@@ -109,9 +115,13 @@ func KeyPEM(key crypto.Signer) ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
 }
 
-// ParseKey reads a private key from PEM: PKCS#8 ("PRIVATE KEY"), or the older
-// "EC PRIVATE KEY" and "RSA PRIVATE KEY" openssl may have written. ML-DSA keys
-// may be seed-only or, as openssl writes them, seed and expanded key.
+// ParseKey reads the first private key in PEM: PKCS#8 ("PRIVATE KEY"), or the
+// older "EC PRIVATE KEY" and "RSA PRIVATE KEY" openssl may have written; other
+// blocks (certificates, parameters) are skipped. ML-DSA keys may be seed-only
+// or, as openssl writes them, seed and expanded key, which must agree.
+// Encrypted keys are not read: decrypt them first (openssl pkey). It is an
+// error when there is no key, when it is malformed, and when it is one this
+// package does not accept (ErrWeakKey).
 func ParseKey(b []byte) (crypto.Signer, error) {
 	for {
 		var block *pem.Block
@@ -145,7 +155,9 @@ func ParseKey(b []byte) (crypto.Signer, error) {
 	}
 }
 
-// CertPEM encodes certificates as PEM, one after the other.
+// CertPEM encodes certificates as PEM ("CERTIFICATE"), one block after the
+// other in the order given - a certificate then its chain, as servers expect
+// them. No certificates give an empty result.
 func CertPEM(certs ...*x509.Certificate) []byte {
 	var out []byte
 	for _, c := range certs {
@@ -154,7 +166,8 @@ func CertPEM(certs ...*x509.Certificate) []byte {
 	return out
 }
 
-// ParseCerts reads every certificate in PEM, in order.
+// ParseCerts reads every certificate in PEM, in order, skipping other blocks
+// (keys, CRLs). It is an error when there is none, or one is malformed.
 func ParseCerts(b []byte) ([]*x509.Certificate, error) {
 	var out []*x509.Certificate
 	for {

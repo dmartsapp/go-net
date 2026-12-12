@@ -10,12 +10,20 @@ import (
 	"fmt"
 )
 
-// NewRequest makes a certificate request (PEM) for name - and the names Also
-// adds - signed by key, for a CA to Sign: the key stays where it was made.
-// name is the subject's common name, and a DNS name, address or URI in the
-// certificate too if it is one; a CA's name ("dmarts issuing CA") is only
-// the common name. Subject sets the rest of the subject, and the common name
-// too if it gives one.
+// NewRequest makes a certificate request (PEM, "CERTIFICATE REQUEST") for
+// name - and the names Also adds - signed by key, for a CA to Sign: the key
+// stays on the machine that made it, and only the request travels. openssl
+// and other CAs sign it too.
+//
+// name is the subject's common name (if it is 64 characters or fewer), and a
+// DNS name, address, email address or URI in the request too if it is one; a
+// CA's name ("dmarts issuing CA") or a Kubernetes user ("system:node:worker1")
+// is the common name only. Subject sets the rest of the subject, and the
+// common name too if it gives one. Also and Subject apply; other options are
+// ignored - what the certificate is for, and how long, is the CA's to decide.
+//
+// It is an error when name is empty, when a name Also adds is malformed, and
+// when key is one this package does not accept (ErrWeakKey).
 func NewRequest(key crypto.Signer, name string, opts ...Option) ([]byte, error) {
 	if _, err := AlgorithmOf(key.Public()); err != nil {
 		return nil, err

@@ -46,7 +46,7 @@ Every one is optional.
 | Option | Default | For |
 | --- | --- | --- |
 | `Key(a)` | `P384` for a CA, `P256` otherwise | the new key's algorithm |
-| `Valid(d)` | `RootLife` 10 years, `IntermediateLife` 5 years, `CertLife` 90 days, `CRLLife` 7 days | how long it is valid; a certificate never outlives its issuer |
+| `Valid(d)` | `RootLife` 10 years (3650 days), `IntermediateLife` 5 years (1825 days), `CertLife` 90 days, `CRLLife` 7 days | how long it is valid, from when it is made (it also starts an hour early, for slow clocks); a certificate never outlives its issuer |
 | `Also(names...)` | none | more names besides the first |
 | `ServerOnly`, `ClientOnly` | both | what an end certificate is for |
 | `Permit(names...)` | anything | the names a CA may sign for (name constraints) |
@@ -68,6 +68,8 @@ A certificate's names are told apart by their form:
 A malformed name is refused, not passed along.
 
 `Permit` takes domains (`dmarts.app`, which covers the domain and everything under it), networks (`10.0.0.0/8`) and email domains (`@dmarts.app`). It is written into the CA's certificate as name constraints. The CA refuses to sign outside them, every TLS stack enforces them too, and an intermediate can only narrow its issuer's.
+
+**Each kind is limited only when you name one of that kind.** `Permit("dmarts.app")` limits DNS names, but IP addresses and email addresses stay unlimited; `Permit("dmarts.app", "10.0.0.0/8", "@dmarts.app")` limits all three. URIs are never limited.
 
 ```go
 root, err := ca.NewRoot("dmarts root CA", ca.Permit("dmarts.app", "10.0.0.0/8"))
