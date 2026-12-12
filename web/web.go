@@ -38,16 +38,33 @@ import (
 
 // Defaults for a Checker's zero fields.
 const (
-	DefaultTimeout      = 10 * time.Second
-	DefaultInterval     = time.Second
-	DefaultMaxInFlight  = 64
+	// DefaultTimeout (10 seconds) limits each request, redirects and body
+	// included, when [Checker.Timeout] is zero.
+	DefaultTimeout = 10 * time.Second
+
+	// DefaultInterval (1 second) is the time between Run's requests when
+	// [Checker.Interval] is zero.
+	DefaultInterval = time.Second
+
+	// DefaultMaxInFlight (64) is how many of Run's requests may be under way
+	// at once when [Checker.MaxInFlight] is zero.
+	DefaultMaxInFlight = 64
+
+	// DefaultMaxRedirects (10) is how many redirects a request follows when
+	// [Checker.MaxRedirects] is zero; one more makes the request fail.
 	DefaultMaxRedirects = 10
-	DefaultUserAgent    = "go-net-web"
+
+	// DefaultUserAgent ("go-net-web") is the User-Agent header sent when
+	// [Checker.Header] has none.
+	DefaultUserAgent = "go-net-web"
 )
 
 // Checker holds the settings for checking URLs. Its zero value is ready to use:
-// a GET, following up to 10 redirects. Neither Check nor Run changes it, so
-// several goroutines can use one Checker at the same time.
+// a GET with User-Agent go-net-web, following up to 10 redirects
+// ([DefaultMaxRedirects]), each request limited to 10 seconds
+// ([DefaultTimeout]), and Run repeating once a second until the context
+// ends. Neither Check nor Run changes it, so several goroutines can use one
+// Checker at the same time.
 type Checker struct {
 	// Method is the request method. "" means GET.
 	Method string
@@ -56,12 +73,16 @@ type Checker struct {
 	// DefaultUserAgent; a Host in it is the request's Host.
 	Header http.Header
 
-	// Body is sent with every request.
+	// Body is sent with every request, with a Content-Length; nil sends
+	// none. A 307 or 308 redirect sends it again; a 301, 302 or 303 turns the
+	// request into a GET without it, as browsers do.
 	Body []byte
 
-	// TLS configures HTTPS: the CA certificates to trust, a client
-	// certificate, InsecureSkipVerify. nil means TLS 1.2 or newer, verified
-	// against the system's roots.
+	// TLS configures HTTPS: the CA certificates to trust (RootCAs), a client
+	// certificate (Certificates), InsecureSkipVerify, ServerName. nil means
+	// TLS 1.2 or newer, verified against the system's roots. It is cloned for
+	// each connection, so it is not changed; ServerName, when empty, is the
+	// URL's host.
 	TLS *tls.Config
 
 	// Timeout limits each request from start to finish: connecting, TLS, the
@@ -80,14 +101,18 @@ type Checker struct {
 	// certificate, should not take them elsewhere.
 	StayAtOrigin bool
 
-	// KeepBody keeps the response body in Result.Body, up to MaxBody bytes (0:
-	// all of it). Without it the body is read and thrown away; either way the
-	// whole body is read, so the byte counts and the timing cover it.
+	// KeepBody keeps the response body in Result.Body, up to MaxBody bytes.
+	// Without it the body is read and thrown away; either way the whole body
+	// is read, so the byte counts and the timing cover it.
 	KeepBody bool
-	MaxBody  int64
 
-	// Network "ip4" or "ip6" connects over that family only; "" or "ip" uses
-	// either.
+	// MaxBody is the most of the body KeepBody keeps, in bytes; 0 keeps all
+	// of it, however large. Result.BodyTruncated says when the body was
+	// longer. It must not be negative.
+	MaxBody int64
+
+	// Network "ip4" or "ip6" connects over that family only; "" or "ip" (or
+	// any other value) uses either, as the system's dialer chooses.
 	Network string
 
 	// Source picks the local address to connect to each address from (see
@@ -115,7 +140,7 @@ type Checker struct {
 	Jitter time.Duration
 
 	// MaxInFlight is how many of Run's requests may be under way at once. Zero
-	// means DefaultMaxInFlight.
+	// means DefaultMaxInFlight; it must not be negative.
 	MaxInFlight int
 
 	// OnResult, if set, is called with each of Run's requests as soon as it
@@ -177,7 +202,11 @@ type Hop struct {
 	Total    time.Duration // the hop from start to end
 }
 
-// String formats r on one line.
+// String formats r on one line, with the time in milliseconds:
+//
+//	GET https://example.com/: 200 OK (HTTP/1.1), 1256 bytes received in 123.456ms
+//	GET https://example.com/big: 200 OK, response incomplete after 10000.000ms: <the error>
+//	GET https://example.com/ failed after 3.210ms: <the error>
 func (r Result) String() string {
 	took := fmt.Sprintf("%.3fms", float64(r.Took)/float64(time.Millisecond))
 	switch {
@@ -189,8 +218,17 @@ func (r Result) String() string {
 	return fmt.Sprintf("%s %s failed after %s: %v", r.Method, r.URL, took, r.Err)
 }
 
-// Check makes one request to u. ctx ends it early (its error is then the
-// Result's); Timeout limits it.
+// Check makes one request to u, following redirects as the Checker says, on
+// a connection of its own that it closes after. It needs no privilege.
+//
+// Check never returns an error of its own: every outcome is in the [Result].
+// Err is nil when a whole response arrived, whatever its status (a 404 or a
+// 500 included); it is set for a failed lookup, a refused connection, a TLS
+// failure, a timeout, a body that ended early, too many redirects ("stopped
+// after N redirects"), a nil u, or a Method net/http refuses.
+// [Checker.Timeout] limits the request; ctx ends it early, and its error is
+// then the Result's. Check does not validate the Checker's fields as Run
+// does: a Timeout that is not positive is DefaultTimeout.
 func (c *Checker) Check(ctx context.Context, u *url.URL) Result {
 	client := c.client()
 	defer client.CloseIdleConnections()
@@ -307,9 +345,13 @@ func (c *Checker) checkRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// SameOrigin reports whether a request may take to the URL to what it was
-// given for from: the same scheme, host and port, or the same host moving from
-// http to https on the default ports.
+// SameOrigin reports whether a request may carry what it was given for the
+// URL from (credentials, a client certificate) to the URL to, as
+// [Checker.StayAtOrigin] decides for each redirect: true for the same scheme,
+// host and port, or for the same host moving from http on port 80 to https on
+// port 443. Hosts compare without regard to case or a trailing dot, and a
+// missing port is the scheme's default; https to http is never the same
+// origin. Neither URL may be nil.
 func SameOrigin(from, to *url.URL) bool {
 	if !strings.EqualFold(strings.TrimSuffix(from.Hostname(), "."), strings.TrimSuffix(to.Hostname(), ".")) {
 		return false
@@ -490,7 +532,15 @@ func (c *countConn) CloseWrite() error {
 //
 // When ctx ends first, Run stops starting requests, abandons the ones under
 // way, and returns at once with those that had finished and ctx's error; the
-// abandoned ones are left out. Any other error means nothing was requested.
+// abandoned ones are left out.
+//
+// Any other error means nothing was requested: Count is negative; Timeout,
+// Jitter, MaxInFlight or MaxBody is negative; urls is empty; or one of them is
+// nil. Unlike ping, telnet and udp, a URL given twice is requested twice per
+// round.
+//
+// With a Count, Run returns once every request has finished, with a nil error
+// whatever the responses were.
 func (c *Checker) Run(ctx context.Context, urls ...*url.URL) ([]Result, error) {
 	switch {
 	case c.Count < 0:
@@ -602,8 +652,13 @@ func (c *Checker) Run(ctx context.Context, urls ...*url.URL) ([]Result, error) {
 }
 
 // ParseURL reads a URL to check, as typed: one without a scheme
-// (example.com, 127.0.0.1:8080/status) is https://. Only http and https URLs
-// are accepted, and a URL needs a host.
+// (example.com, 127.0.0.1:8080/status, //example.com) is https://; spaces
+// around it are trimmed. Only http and https URLs are accepted, and a URL
+// needs a host.
+//
+// The errors are written for a person to read: an empty string, a scheme
+// written without its slashes ("https:example.com"), another scheme
+// ("ftp://..."), a URL that net/url cannot parse, or one without a host.
 func ParseURL(s string) (*url.URL, error) {
 	raw := strings.TrimSpace(s)
 	if raw == "" {

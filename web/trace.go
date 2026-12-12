@@ -226,7 +226,11 @@ type Stats struct {
 	Min, Avg, Max, StdDev time.Duration
 }
 
-// Summarize sums up the results of a run.
+// Summarize sums up the results of a run, such as [Checker.Run] returns:
+// a result with a nil Err is a response, counted under its status in
+// Statuses, and its Took is in the times; the rest are failed. Results for
+// several URLs are summed together. Summarize of no results has no requests
+// and an empty (not nil) Statuses.
 func Summarize(results []Result) Stats {
 	s := Stats{Statuses: map[int]int{}}
 	var sum float64
@@ -260,7 +264,11 @@ func Summarize(results []Result) Stats {
 	return s
 }
 
-// String formats s on one line.
+// String formats s on one line, with times in milliseconds:
+//
+//	3 requests, 3 responses, 0 failed, time min/avg/max/stddev 98.120/110.034/131.481/13.981 ms
+//
+// The time part is left out when there were no responses.
 func (s Stats) String() string {
 	out := fmt.Sprintf("%d requests, %d responses, %d failed", s.Requests, s.Responses, s.Failed)
 	if s.Responses > 0 {
