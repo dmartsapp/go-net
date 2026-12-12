@@ -17,7 +17,9 @@ var (
 )
 
 // Table reads Windows's neighbour table, IPv4 and IPv6, with GetIpNetTable2,
-// which any user may call.
+// which any user may call. Windows's states are given as the Linux bits
+// [State] names (unreachable as Failed). Multicast and broadcast entries,
+// which Windows lists as permanent neighbours, are left out.
 func Table() ([]Neighbour, error) {
 	if err := getIPNetTable2.Find(); err != nil {
 		return nil, fmt.Errorf("neigh: reading the neighbour table: %w", err)

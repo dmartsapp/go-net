@@ -6,16 +6,21 @@ import (
 	"time"
 )
 
-// Resolve has the system resolve ip - by ARP for IPv4, neighbour discovery for
-// IPv6, as it would for any traffic - and returns the entry it learned, waiting
-// up to wait. It needs no privileges, on any system: it sends one empty UDP
-// datagram to ip's discard port (9), which nothing has to answer; the system
-// resolves the address to send it.
+// Resolve has the system resolve ip - by ARP for IPv4, neighbour discovery
+// for IPv6, as it would for any traffic - and returns the entry it learned,
+// waiting up to wait (checking every 50 milliseconds). It needs no
+// privileges, on any system: it sends an empty UDP datagram to ip's discard
+// port (9), and once more partway if no answer came, which nothing has to
+// answer; the system resolves the address to send it. An entry already
+// usable is returned at once.
 //
 // ok is false when the address did not resolve in time: no one on the link
 // has it, or it is not on a network this machine is on - the system resolves
 // only neighbours, and for an address beyond a router resolves the router.
-// A link-local IPv6 address needs its zone (fe80::1%eth0).
+// The Neighbour is then the entry as it stood (often Incomplete or Failed),
+// or the zero value. A link-local IPv6 address needs its zone (fe80::1%eth0).
+// The error is for an invalid ip, no route to it, or a table that cannot be
+// read.
 func Resolve(ip netip.Addr, wait time.Duration) (Neighbour, bool, error) {
 	if !ip.IsValid() {
 		return Neighbour{}, false, errInvalid

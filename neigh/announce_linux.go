@@ -37,12 +37,21 @@ func htons(v uint16) uint16 {
 	return binary.NativeEndian.Uint16(b[:])
 }
 
-// AnnounceAsRoot sends one round of announcements that ip is here: for IPv4 a
-// gratuitous ARP request and reply, for IPv6 an unsolicited Neighbor
-// Advertisement, overriding, to all nodes. Repeat it a few times, a second or
-// so apart: switches and hosts miss single packets. It is sent on the
-// interface that has ip (or On's), as its MAC (or MAC's).
-// It needs root (CAP_NET_RAW).
+// AnnounceAsRoot sends one round of announcements that ip is here, so the
+// link's switches and hosts update their tables at once (after a failover,
+// say): for IPv4 a gratuitous ARP request and then a gratuitous reply, for
+// IPv6 an unsolicited Neighbor Advertisement with the override flag, to all
+// nodes (ff02::1). Repeat it a few times, a second or so apart: switches and
+// hosts miss single packets.
+//
+// It is sent on the interface that has ip (or [On]'s), as its MAC (or
+// [MAC]'s). The interface is chosen as [On] describes, and the choice fails (before
+// anything is sent) when no interface but loopback leads to ip. An interface without a hardware address needs MAC. ip
+// need not be an address of this machine for IPv4; for IPv6 the advertisement
+// is sent from ip, so it must be.
+//
+// It needs root (CAP_NET_RAW for the packet socket); without it the error
+// wraps syscall.EPERM.
 func AnnounceAsRoot(ip netip.Addr, opts ...Option) error {
 	s := options(opts)
 	ifc, err := link(ip, s.on)

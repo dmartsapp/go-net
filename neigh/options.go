@@ -7,7 +7,9 @@ import (
 )
 
 // Option overrides something the functions work out by themselves. Every one
-// is optional.
+// is optional; each function's documentation says which it reads, and the
+// others are ignored. When one is given twice the last wins; nil options are
+// skipped.
 type Option func(*settings)
 
 type settings struct {
@@ -16,17 +18,27 @@ type settings struct {
 	src netip.Addr
 }
 
-// On names the interface. Without it, it is the interface that has the
-// address, or else the one the system sends to it through; a link-local IPv6
-// address's zone (fe80::1%eth0) says too.
+// On names the interface. Without it, the interface is: the one a link-local
+// IPv6 address's zone names (fe80::1%eth0); else the one that has the address
+// (for announcing an address of this machine); else the one the system would
+// send to it through, found by connecting a UDP socket, which sends nothing.
+// Loopback is never chosen. A name that is no interface fails with an error
+// that wraps net.InterfaceByName's.
 func On(name string) Option { return func(s *settings) { s.on = name } }
 
-// MAC is the hardware address to announce, or to probe from; without it, the
-// interface's own.
+// MAC is the hardware address to announce ([AnnounceAsRoot]), or to probe
+// from ([ProbeAsRoot], [ProbeAllAsRoot], whose answers from it are ignored as
+// this machine's own); without it, the interface's own. Give one for an
+// interface that has none (a tunnel), or to speak for another machine, as a
+// failover pair does. It must be 6 bytes for Ethernet.
 func MAC(mac net.HardwareAddr) Option { return func(s *settings) { s.mac = mac } }
 
-// Source is where IPv6 probes come from; without it, an IPv6 address of the
-// interface: a global one, else its link-local one. (IPv4 probes come from 0.0.0.0, RFC 5227.)
+// Source is where IPv6 probes come from ([ProbeAsRoot], [ProbeAllAsRoot]);
+// without it, an IPv6 address of the interface: a global one, else its
+// link-local one (a link-local one may still be tentative on an interface
+// just brought up). It must be an address of this machine; the socket cannot
+// bind another. IPv4 probes always come from 0.0.0.0, as RFC 5227 asks, and
+// ignore it.
 func Source(a netip.Addr) Option { return func(s *settings) { s.src = a } }
 
 func options(opts []Option) settings {
@@ -119,8 +131,12 @@ func (s settings) sourceOf(ifc *net.Interface) (netip.Addr, error) {
 }
 
 // Lookup is the entry for ip, if the neighbour table has one - any entry,
-// NOARP ones included - on the interface On or ip's zone names, or on any.
-// Any user may look.
+// NOARP and failed ones included - on the interface [On] or ip's zone names,
+// or on any interface (the first found). Any user may look, on every system
+// [Table] supports. An IPv4-mapped ip counts as IPv4.
+//
+// ok is false when there is no such entry; the error is for an invalid ip, an
+// interface name that is no interface, or a table that cannot be read.
 func Lookup(ip netip.Addr, opts ...Option) (Neighbour, bool, error) {
 	if !ip.IsValid() {
 		return Neighbour{}, false, errInvalid

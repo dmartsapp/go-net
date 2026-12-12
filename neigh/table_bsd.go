@@ -21,7 +21,8 @@ var llinfo = xroute.RIBType(unix.NET_RT_FLAGS)
 // arp(8) and ndp(8) do: a routing-socket sysctl per family for the link-layer
 // entries, whose gateway is the hardware address learned for the destination.
 // (A plain routing table dump is not enough: FreeBSD keeps these entries out of
-// it.) The system keeps no state words here, so State is 0.
+// it.) Any user may read it. The system keeps no state words here, so State
+// is 0.
 func Table() ([]Neighbour, error) {
 	var msgs []xroute.Message
 	for _, af := range []int{syscall.AF_INET, syscall.AF_INET6} {
