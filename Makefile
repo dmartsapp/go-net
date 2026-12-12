@@ -7,7 +7,7 @@ MODULES := netlink ping dns telnet udp web iface addr route neigh ipvs wg raft c
 ROOT_MODULES := addr iface route neigh ipvs wg
 export GOWORK := off
 
-.PHONY: build vet test test-race test-root examples-linux examples-wg examples-raft examples-ca docs lint vulncheck check tidy
+.PHONY: build vet test test-race test-root examples-linux examples-wg examples-raft examples-ca docs lint vulncheck vulncheck-daily test-scripts check tidy
 
 define each
 	set -e; for m in $(MODULES); do echo "== $$m"; (cd $$m && $(1)); done
@@ -60,8 +60,17 @@ lint:
 vulncheck:
 	$(call each,govulncheck ./...)
 
+# The daily check's own run (.github/workflows/vulncheck-daily.yaml): every module on main
+# and at its latest release tag, with the report printed here - no issues, no Slack.
+vulncheck-daily:
+	SLACK_WEBHOOK_URL= DRY_RUN=1 python3 -B .github/scripts/vulncheck-daily.py
+
+# The tests of the workflows' scripts.
+test-scripts:
+	python3 -B .github/scripts/test_vulncheck_daily.py
+
 # Everything CI runs, in one place for local use before pushing.
-check: build vet test-race lint
+check: build vet test-race lint test-scripts
 
 tidy:
 	$(call each,go mod tidy)
