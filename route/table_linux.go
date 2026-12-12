@@ -21,10 +21,17 @@ func procNet(name string) string {
 	return "/proc/net/" + name
 }
 
-// Table reads Linux's routing tables from /proc: IPv4 from
-// /proc/net/route, IPv6 from /proc/net/ipv6_route (absent on a kernel without
-// IPv6), of the calling thread's network namespace. Any user may read them
-// (Android apps may be refused).
+// Table reads Linux's routing tables from /proc, as any user (Android apps
+// built for Android 10 and later are refused): IPv4 routes from
+// /proc/net/route, which shows the main table only, and IPv6 routes from
+// /proc/net/ipv6_route (absent on a kernel without IPv6), which shows every
+// table. Local, anycast, multicast and cached IPv6 entries, and the kernel's
+// catch-all reject route, are left out. It reads the calling thread's network
+// namespace (Linux 3.17 and later; the process's before), so a goroutine
+// locked to a thread in another namespace sees that one's.
+//
+// The routes come IPv4 first, each family in the kernel's order. It fails
+// when a file cannot be read or does not parse.
 func Table() ([]Route, error) {
 	f, err := os.Open(procNet("route"))
 	if err != nil {

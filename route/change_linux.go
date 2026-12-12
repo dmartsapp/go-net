@@ -70,10 +70,23 @@ func rtmsg(r Route) ([]byte, error) {
 	return b, nil
 }
 
-// AddAsRoot adds r to the main routing table, as ip route add does: Prefix,
-// with Gateway and Interface (either may be left out, not both), Metric, or -
-// with Reject - an unreachable route. It needs root (CAP_NET_ADMIN), and fails
-// with syscall.EEXIST if the route is there.
+// AddAsRoot adds r to the main routing table, as ip route add does. It fails
+// with syscall.EEXIST if a route to the same prefix with the same metric is
+// there.
+//
+// The route is built from r: Prefix (required; masked, so 192.0.2.7/24 is
+// 192.0.2.0/24), Gateway and Interface (either may be left out, not both; a
+// link-local gateway's zone names the interface when Interface is ""),
+// Metric (sent when HasMetric is set or Metric is not 0; the kernel's default
+// is 0 for IPv4 and 1024 for IPv6), or, with Reject, an unreachable route
+// (Gateway and Interface ignored). Scoped is ignored. The route goes into the
+// main table with protocol "static", as ip route add would put it. A route
+// with no Gateway is on-link (scope link).
+//
+// An invalid Prefix, an Interface that does not exist, or a Gateway of the
+// other family fails before anything is sent. The kernel's errors are
+// wrapped with the route, so errors.Is finds the errno (syscall.ENETUNREACH
+// for a gateway on no connected network, for one). It needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func AddAsRoot(r Route) error {
 	b, err := rtmsg(r)
 	if err != nil {
@@ -83,8 +96,22 @@ func AddAsRoot(r Route) error {
 	return wrap("adding", r, err)
 }
 
-// ReplaceAsRoot adds r, or replaces the route to the same prefix with the
-// same metric, as ip route replace does. It needs root (CAP_NET_ADMIN).
+// ReplaceAsRoot adds r, or replaces the route to the same prefix with the same
+// metric (whatever its gateway or interface), as ip route replace does.
+//
+// The route is built from r: Prefix (required; masked, so 192.0.2.7/24 is
+// 192.0.2.0/24), Gateway and Interface (either may be left out, not both; a
+// link-local gateway's zone names the interface when Interface is ""),
+// Metric (sent when HasMetric is set or Metric is not 0; the kernel's default
+// is 0 for IPv4 and 1024 for IPv6), or, with Reject, an unreachable route
+// (Gateway and Interface ignored). Scoped is ignored. The route goes into the
+// main table with protocol "static", as ip route add would put it. A route
+// with no Gateway is on-link (scope link).
+//
+// An invalid Prefix, an Interface that does not exist, or a Gateway of the
+// other family fails before anything is sent. The kernel's errors are
+// wrapped with the route, so errors.Is finds the errno (syscall.ENETUNREACH
+// for a gateway on no connected network, for one). It needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func ReplaceAsRoot(r Route) error {
 	b, err := rtmsg(r)
 	if err != nil {
@@ -94,8 +121,11 @@ func ReplaceAsRoot(r Route) error {
 	return wrap("replacing", r, err)
 }
 
-// DeleteAsRoot removes the route r describes from the main routing table
-// (syscall.ESRCH if there is none). It needs root (CAP_NET_ADMIN).
+// DeleteAsRoot removes the route r describes from the main routing table, as
+// ip route del does: the kernel matches Prefix, and Gateway, Interface and
+// Metric where they are given, so a route can be removed by its prefix alone.
+// It fails with syscall.ESRCH if no route matches. Prefix is required; the
+// rest is built as for [AddAsRoot]. It needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func DeleteAsRoot(r Route) error {
 	b, err := rtmsg(r)
 	if err != nil {

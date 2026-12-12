@@ -10,9 +10,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Table reads Windows's routing table, IPv4 and IPv6, with
-// GetIpForwardTable2, which any user may call. Multicast routes and the
-// limited broadcast address are left out.
+// Table reads Windows's routing table, IPv4 and IPv6, with GetIpForwardTable2,
+// which any user may call. Metric is the route's own metric; Windows adds the
+// interface's metric when it compares routes, so Match may choose
+// differently from Windows between routes on different interfaces. Multicast routes and the limited
+// broadcast address (255.255.255.255) are left out.
 func Table() ([]Route, error) {
 	var table *windows.MibIpForwardTable2
 	if err := windows.GetIpForwardTable2(windows.AF_UNSPEC, &table); err != nil {

@@ -12,8 +12,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Table reads the routing table of macOS and the BSDs through the
-// routing socket's dump (sysctl NET_RT_DUMP), which any user may read.
+// Table reads the routing table of macOS and the BSDs through the routing
+// socket's dump (sysctl NET_RT_DUMP), which any user may read: IPv4 and IPv6,
+// in the kernel's order. These systems report no metrics, so HasMetric is
+// false; macOS's interface-scoped routes are marked Scoped. Routes that are
+// not up, ARP and neighbour cache entries, host routes cloned from a network
+// route, multicast destinations and the limited broadcast address are left
+// out.
 func Table() ([]Route, error) {
 	rib, err := xroute.FetchRIB(syscall.AF_UNSPEC, xroute.RIBTypeRoute, 0)
 	if err != nil {

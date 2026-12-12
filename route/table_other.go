@@ -7,8 +7,8 @@ import (
 	"runtime"
 )
 
-// Table returns an error here: route reads the routing tables of Linux,
-// macOS, the BSDs and Windows so far.
+// Table returns an error on this system: route reads the routing tables of
+// Linux, macOS, the BSDs and Windows so far.
 func Table() ([]Route, error) {
 	return nil, fmt.Errorf("route: reading the routing table is not supported on %s: it reads the routing tables of Linux, macOS, the BSDs and Windows", runtime.GOOS)
 }
