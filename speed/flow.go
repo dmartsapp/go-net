@@ -46,23 +46,35 @@ func nextOffset(off int) int { return (off + 1_048_573) % poolSize }
 
 // pacer spaces sends so that a stream keeps to a rate: each send is due
 // every bytes*8/bitrate. A sender that falls behind - a timer that woke late,
-// a busy machine - sends at once until it has caught up, but never more than
-// maxLag's worth: a longer stall is lost, not made up in one burst.
+// a busy machine - sends at once until it has caught up, but only so far: a
+// longer stall is lost, not made up in one burst.
 type pacer struct {
 	bitrate float64
 	next    time.Time
+	// slack is how far behind it may catch up: minSlack, or twice the
+	// latest a timer has woken so far, up to maxSlack.
+	slack time.Duration
 }
 
-// maxLag is how far behind a pacer may catch up. Timers on a loaded machine
-// (macOS especially) wake a millisecond or more late; with less room than
-// that a sender keeps losing time and falls short of its rate.
-const maxLag = 10 * time.Millisecond
+// minSlack and maxSlack bound a pacer's slack. Timers on a loaded machine
+// (macOS especially) wake a millisecond or more late, and where the clock
+// ticks 100 times a second (NetBSD, OpenBSD) up to 10 ms late: with less
+// room than that, a sender loses time on every sleep and falls short of its
+// rate.
+const (
+	minSlack = 10 * time.Millisecond
+	maxSlack = 100 * time.Millisecond
+)
+
+// sendRetry is how long a UDP sender waits before it sends a datagram again
+// that the system had no room for.
+const sendRetry = 100 * time.Microsecond
 
 func newPacer(bitrate int64, start time.Time) *pacer {
 	if bitrate <= 0 {
 		return nil
 	}
-	return &pacer{bitrate: float64(bitrate), next: start}
+	return &pacer{bitrate: float64(bitrate), next: start, slack: minSlack}
 }
 
 // wait sleeps until n more bytes are due, and false when that is after the
@@ -72,8 +84,8 @@ func (p *pacer) wait(ctx context.Context, n int, deadline time.Time) bool {
 		return true
 	}
 	now := time.Now()
-	if lag := now.Sub(p.next); lag > maxLag {
-		p.next = now.Add(-maxLag)
+	if lag := now.Sub(p.next); lag > p.slack {
+		p.next = now.Add(-p.slack)
 	}
 	at := p.next
 	p.next = p.next.Add(time.Duration(float64(n) * 8 / p.bitrate * float64(time.Second)))
@@ -84,6 +96,9 @@ func (p *pacer) wait(ctx context.Context, n int, deadline time.Time) bool {
 		case <-ctx.Done():
 			return false
 		case <-t.C:
+		}
+		if late := 2 * time.Since(at); late > p.slack {
+			p.slack = min(late, maxSlack)
 		}
 	}
 	return !at.After(deadline)
@@ -136,11 +151,18 @@ func sendUDP(ctx context.Context, send udpSender, t token, d Direction, stream, 
 		binary.BigEndian.PutUint64(buf[16:], uint64(time.Since(start)))
 		binary.BigEndian.PutUint16(buf[24:], uint16(stream))
 		buf[26] = byte(d)
-		if err := send(buf); err != nil {
+		// A full queue (ENOBUFS on the BSDs, when the interface's queue is
+		// full) is waited out, the datagram kept: skipping it would leave the
+		// rate short with no loss to show for it.
+		var err error
+		for err = send(buf); err != nil && !errors.Is(err, net.ErrClosed) && ctx.Err() == nil && time.Now().Before(deadline); err = send(buf) {
+			time.Sleep(sendRetry)
+		}
+		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
 				break
 			}
-			continue // a full send buffer (ENOBUFS): the datagram is not sent
+			continue
 		}
 		seq++
 		bytes += int64(size)

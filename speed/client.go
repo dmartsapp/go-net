@@ -49,7 +49,9 @@ type Client struct {
 	// Bitrate paces the sending to this many bits per second in each
 	// direction, shared evenly by the streams. Required for UDP; for TCP, 0
 	// sends as fast as TCP goes. The server may refuse a rate over its
-	// [Server.MaxBitrate].
+	// [Server.MaxBitrate]. A machine that cannot send that fast sends what
+	// it can: [Flow.SentBytes] says how much went out, so a rate short of
+	// Bitrate with no loss is the sender's limit, not the path's.
 	Bitrate int64
 
 	// BlockSize is the size of each write to a TCP stream, or each UDP
