@@ -45,12 +45,18 @@ func nextOffset(off int) int { return (off + 1_048_573) % poolSize }
 // ---- pacing ----
 
 // pacer spaces sends so that a stream keeps to a rate: each send is due
-// every bytes*8/bitrate. A sender that falls behind does not burst to catch
-// up beyond one millisecond's worth.
+// every bytes*8/bitrate. A sender that falls behind - a timer that woke late,
+// a busy machine - sends at once until it has caught up, but never more than
+// maxLag's worth: a longer stall is lost, not made up in one burst.
 type pacer struct {
 	bitrate float64
 	next    time.Time
 }
+
+// maxLag is how far behind a pacer may catch up. Timers on a loaded machine
+// (macOS especially) wake a millisecond or more late; with less room than
+// that a sender keeps losing time and falls short of its rate.
+const maxLag = 10 * time.Millisecond
 
 func newPacer(bitrate int64, start time.Time) *pacer {
 	if bitrate <= 0 {
@@ -66,8 +72,8 @@ func (p *pacer) wait(ctx context.Context, n int, deadline time.Time) bool {
 		return true
 	}
 	now := time.Now()
-	if lag := now.Sub(p.next); lag > time.Millisecond {
-		p.next = now.Add(-time.Millisecond)
+	if lag := now.Sub(p.next); lag > maxLag {
+		p.next = now.Add(-maxLag)
 	}
 	at := p.next
 	p.next = p.next.Add(time.Duration(float64(n) * 8 / p.bitrate * float64(time.Second)))
@@ -90,7 +96,11 @@ func (p *pacer) wait(ctx context.Context, n int, deadline time.Time) bool {
 // It returns the bytes written.
 func sendTCP(ctx context.Context, conn net.Conn, block int, bitrate int64, start, deadline time.Time) int64 {
 	defer func() { _ = conn.Close() }()
-	_ = conn.SetWriteDeadline(deadline)
+	// The loop stops writing at the deadline; the write deadline is only
+	// for a receiver that stopped reading. A write cut short by its
+	// deadline may have sent more than it reports (Windows reports none of
+	// it), and the receiver would count bytes the sender did not.
+	_ = conn.SetWriteDeadline(deadline.Add(HandshakeTimeout))
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetWriteDeadline(time.Now()) })
 	defer stop()
 	p, data := newPacer(bitrate, start), randomPool()
