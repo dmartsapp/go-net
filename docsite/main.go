@@ -40,7 +40,7 @@ var groups = []struct {
 	Title   string
 	Modules []string
 }{
-	{"Checks", []string{"ping", "telnet", "udp", "web", "dns"}},
+	{"Checks", []string{"ping", "telnet", "udp", "web", "dns", "speed"}},
 	{"The machine's network", []string{"iface", "addr", "route", "neigh", "ipvs", "wg", "netlink"}},
 	{"Clusters", []string{"raft"}},
 	{"Certificates", []string{"ca"}},

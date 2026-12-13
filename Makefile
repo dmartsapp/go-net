@@ -2,7 +2,7 @@ MAKEFLAGS += --silent
 
 # Each directory is a Go module of its own: every target runs in each of them,
 # without the go.work file, as the people who use a module get it.
-MODULES := netlink ping dns telnet udp web iface addr route neigh ipvs wg raft ca examples docsite
+MODULES := netlink ping dns telnet udp web speed iface addr route neigh ipvs wg raft ca examples docsite
 # The modules with tests that need root (TestRoot*): Linux only.
 ROOT_MODULES := addr iface route neigh ipvs wg
 export GOWORK := off

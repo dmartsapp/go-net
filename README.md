@@ -22,6 +22,7 @@ Each directory is a **Go module of its own**, so import only the one you need. E
 | [udp](udp) | `github.com/dmartsapp/go-net/udp` | UDP probes: a reply (open), port unreachable (closed) or silence (open\|filtered), what came back, runs, statistics | `udp` | the standard library only |
 | [web](web) | `github.com/dmartsapp/go-net/web` | HTTP and HTTPS checks: status, headers, body, bytes on the wire, where the time went per hop (DNS, connect, TLS, wait, download), redirects, runs, statistics | `web` | the standard library only |
 | [dns](dns) | `github.com/dmartsapp/go-net/dns` | Lookups both ways through the system's resolver; questions to DNS servers directly, as `dig` asks; a name's zone and name servers | `dns`, `rdns`, the lookup before every check | `golang.org/x/net` |
+| [speed](speed) | `github.com/dmartsapp/go-net/speed` | Throughput between two machines, as iperf3 measures it: TCP goodput per stream and in total, UDP loss, order and jitter, either direction or both; a server with limits that only ever sends to its own client | `speed`, `listen speed` | the standard library only |
 
 ### The machine's network (reading: any user, every system; changing: Linux, `AsRoot`)
 
