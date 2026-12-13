@@ -65,8 +65,8 @@ has "signed as a CA" "intermediate CA" "$bin" sign -ca "$pki/root" -out "$pki/ce
 refuse "an intermediate cannot make a CA" "$bin" sign -ca "$pki/issuing" -out "$pki/certs" -as-ca "$pki/req/offline issuing CA.csr"
 
 if [ -n "$ossl" ]; then
-	sed -n '/BEGIN/,/END/{p;/END/q;}' "$pki/certs/api.test.crt" >"$work/api.pem"
-	sed -n '/BEGIN/,/END/{p;/END/q;}' "$pki/issuing/ca.crt" >"$work/issuing.pem"
+	sed -n '/^-----BEGIN /,/^-----END /{p;/^-----END /q;}' "$pki/certs/api.test.crt" >"$work/api.pem"
+	sed -n '/^-----BEGIN /,/^-----END /{p;/^-----END /q;}' "$pki/issuing/ca.crt" >"$work/issuing.pem"
 	v=("$ossl" verify -CAfile "$pki/root/ca.crt" -untrusted "$work/issuing.pem")
 	run "openssl: chain, server, api.test" "${v[@]}" -purpose sslserver -verify_hostname api.test "$work/api.pem"
 	run "openssl: chain, client, 10.0.0.5" "${v[@]}" -purpose sslclient -verify_ip 10.0.0.5 "$work/api.pem"
@@ -109,7 +109,7 @@ for a in P256 P384 P521 Ed25519 MLDSA65 MLDSA87 RSA4096; do
 		ok "$a: root, intermediate, certificate" || { bad "$a: the chain"; continue; }
 	[ -n "$ossl" ] || continue
 	case $a in MLDSA*) grep -q "ML-DSA-${a#MLDSA}" <<<"$algs" || { echo "[skip] $a: this openssl has no ML-DSA"; continue; } ;; esac
-	sed -n '/BEGIN/,/END/{p;/END/q;}' "$d/issuing/ca.crt" >"$d/issuing.pem"
+	sed -n '/^-----BEGIN /,/^-----END /{p;/^-----END /q;}' "$d/issuing/ca.crt" >"$d/issuing.pem"
 	run "$a: openssl verifies it" "$ossl" verify -CAfile "$d/root/ca.crt" -untrusted "$d/issuing.pem" -verify_hostname "$a.test" "$d/$a.test.crt"
 done
 
