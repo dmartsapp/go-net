@@ -315,12 +315,12 @@ func readUDP(c *net.UDPConn, t token, d Direction, stream int, m *meter, hard ti
 		if err != nil {
 			return
 		}
-		now := time.Now()
+		now, arrived := time.Now(), fineNow()
 		h, ok := parseUDP(buf[:n], t)
 		if !ok || h.dir != d || h.stream != stream+1 {
 			continue
 		}
-		m.addPacket(stream, h, n, now)
+		m.addPacket(stream, h, n, now, arrived)
 	}
 }
 

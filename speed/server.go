@@ -371,7 +371,7 @@ func serveUDP(c *net.UDPConn, run *running, ss *session, mp *atomic.Pointer[mete
 		if err != nil {
 			return
 		}
-		now := time.Now()
+		now, arrived := time.Now(), fineNow()
 		b := buf[:n]
 		if n == openDatagramLen && len(ss.addrs) < want {
 			if string(b[:tokenLen]) != string(run.tok[:]) || !sameHost(from.Addr(), run.client) {
@@ -398,6 +398,6 @@ func serveUDP(c *net.UDPConn, run *running, ss *session, mp *atomic.Pointer[mete
 		if !ok || h.dir != Upload || h.stream < 1 || h.stream > run.s.Streams || ss.addrs[[2]int{int(Upload), h.stream}] != from {
 			continue
 		}
-		m.addPacket(h.stream-1, h, n, now)
+		m.addPacket(h.stream-1, h, n, now, arrived)
 	}
 }

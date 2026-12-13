@@ -224,7 +224,7 @@ func TestMeterUDPLossAndOrder(t *testing.T) {
 	}
 	add := func(ps ...pkt) {
 		for _, x := range ps {
-			m.addPacket(0, udpHeader{seq: x.seq, sentNs: int64(x.ms) * 1e6}, 100, at(x.ms))
+			m.addPacket(0, udpHeader{seq: x.seq, sentNs: int64(x.ms) * 1e6}, 100, at(x.ms), m.startFine+int64(x.ms)*1e6)
 		}
 	}
 	add(pkt{0, 10}, pkt{1, 20}, pkt{2, 30}, pkt{4, 50})

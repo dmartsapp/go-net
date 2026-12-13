@@ -143,12 +143,13 @@ func sendUDP(ctx context.Context, send udpSender, t token, d Direction, stream, 
 	p, data := newPacer(bitrate, start), randomPool()
 	buf := make([]byte, size)
 	off := int(rand.Uint32()) % poolSize
+	startFine := fineAt(start)
 	var seq uint64
 	for p.wait(ctx, size, deadline) && time.Now().Before(deadline) {
 		copy(buf[udpHeaderLen:], data[off:off+size-udpHeaderLen])
 		copy(buf[0:8], t[:8])
 		binary.BigEndian.PutUint64(buf[8:], seq)
-		binary.BigEndian.PutUint64(buf[16:], uint64(time.Since(start)))
+		binary.BigEndian.PutUint64(buf[16:], uint64(fineNow()-startFine))
 		binary.BigEndian.PutUint16(buf[24:], uint16(stream))
 		buf[26] = byte(d)
 		// A full queue (ENOBUFS on the BSDs, when the interface's queue is
@@ -215,6 +216,7 @@ type meter struct {
 	duration   time.Duration
 	omit       time.Duration
 	start      time.Time
+	startFine  int64 // the fine clock at start, for transit times
 	onInterval func(Interval)
 
 	emit      sync.Mutex // held while an interval is cut and reported, so they go in order
@@ -228,7 +230,7 @@ type meter struct {
 
 func newMeter(dir Direction, s settings, start time.Time, onInterval func(Interval)) *meter {
 	return &meter{dir: dir, udp: s.UDP, interval: s.interval(), duration: s.duration(), omit: s.omit(),
-		start: start, onInterval: onInterval, st: make([]streamState, s.Streams), prev: make([]streamState, s.Streams)}
+		start: start, startFine: fineAt(start), onInterval: onInterval, st: make([]streamState, s.Streams), prev: make([]streamState, s.Streams)}
 }
 
 func (m *meter) addBytes(stream, n int) {
@@ -240,7 +242,8 @@ func (m *meter) addBytes(stream, n int) {
 }
 
 // addPacket counts a datagram: stream is 0-based.
-func (m *meter) addPacket(stream int, h udpHeader, n int, now time.Time) {
+// now is when it arrived, and arrived the fine clock then (fineNow).
+func (m *meter) addPacket(stream int, h udpHeader, n int, now time.Time, arrived int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := &m.st[stream]
@@ -253,7 +256,7 @@ func (m *meter) addPacket(stream int, h udpHeader, n int, now time.Time) {
 	}
 	// RFC 3550, 6.4.1: J += (|D| - J) / 16, with D the change in transit
 	// time; the two clocks' offset cancels out.
-	transit := int64(now.Sub(m.start)) - h.sentNs
+	transit := arrived - m.startFine - h.sentNs
 	if s.haveTransit {
 		d := float64(transit - s.transit)
 		if d < 0 {
