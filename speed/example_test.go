@@ -101,6 +101,8 @@ func ExampleClient_Run_udp() {
 }
 
 // A client asking for more than the server allows is refused, and told why.
+// (Source, not used here, picks the address to connect from: go-net's iface
+// module finds one for an interface.)
 func ExampleClient() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

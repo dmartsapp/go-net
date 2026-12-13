@@ -57,6 +57,13 @@ type Client struct {
 	// [DefaultUDPSize] for UDP.
 	BlockSize int
 
+	// Source picks the local address to connect from (see go-net's iface
+	// module): the control connection, the data connections and the UDP
+	// sockets all use it. nil, or a zero netip.Addr, leaves the choice to
+	// the system. When Source returns an error, Run fails with it before
+	// connecting.
+	Source func(dst netip.Addr) (netip.Addr, error)
+
 	// OnInterval, if set, is called with each interval as the receiver
 	// counts it - the server, for Upload; this side, for Download - in order
 	// for each direction. With Both, the two directions' calls interleave.
@@ -108,6 +115,15 @@ func (c *Client) Run(ctx context.Context, addr netip.AddrPort) (*Result, error) 
 	}
 	dir, _ := s.direction()
 	d := net.Dialer{Timeout: HandshakeTimeout}
+	var local netip.Addr
+	if c.Source != nil {
+		if local, err = c.Source(addr.Addr()); err != nil {
+			return nil, err
+		}
+		if local.IsValid() {
+			d.LocalAddr = net.TCPAddrFromAddrPort(netip.AddrPortFrom(local, 0))
+		}
+	}
 	conn, err := d.DialContext(ctx, "tcp", addr.String())
 	if err != nil {
 		return nil, err
@@ -139,7 +155,7 @@ func (c *Client) Run(ctx context.Context, addr netip.AddrPort) (*Result, error) 
 		return nil, fmt.Errorf("the server's answer: %w", err)
 	}
 
-	ss := &session{ctl: ctl, s: s, dir: dir, tok: tok}
+	ss := &session{ctl: ctl, s: s, dir: dir, tok: tok, local: local}
 	if c.OnInterval != nil {
 		var mu sync.Mutex
 		ss.onInterval = func(i Interval) { mu.Lock(); defer mu.Unlock(); c.OnInterval(i) }
@@ -198,7 +214,11 @@ func (ss *session) openUDP(ctx context.Context, host netip.Addr, port int) error
 	var socks []*net.UDPConn
 	for _, dir := range ss.dir.directions() {
 		for i := range ss.s.Streams {
-			c, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(host, uint16(port))))
+			var laddr *net.UDPAddr
+			if ss.local.IsValid() {
+				laddr = net.UDPAddrFromAddrPort(netip.AddrPortFrom(ss.local, 0))
+			}
+			c, err := net.DialUDP("udp", laddr, net.UDPAddrFromAddrPort(netip.AddrPortFrom(host, uint16(port))))
 			if err != nil {
 				return fmt.Errorf("UDP stream %d: %w", i+1, err)
 			}

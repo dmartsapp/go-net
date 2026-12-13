@@ -38,6 +38,9 @@ type session struct {
 	addrs   udpAddrs
 	srvRecv func(m *meter) // hands the server's UDP reader the meter
 
+	// local is the client's source address; zero for the system's choice.
+	local netip.Addr
+
 	// onInterval gets the intervals this side measures, and on the client
 	// those the server sends for Upload.
 	onInterval func(Interval)

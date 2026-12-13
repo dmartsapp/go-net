@@ -455,3 +455,52 @@ func TestServerChecksItsFields(t *testing.T) {
 		t.Error("MaxStreams over the limit was accepted")
 	}
 }
+
+// flaky is a listener whose Accept fails a few times first, as one does
+// when the process is out of file descriptors.
+type flaky struct {
+	net.Listener
+	fails int
+}
+
+func (f *flaky) Accept() (net.Conn, error) {
+	if f.fails > 0 {
+		f.fails--
+		return nil, errors.New("accept: too many open files")
+	}
+	return f.Listener.Accept()
+}
+
+func TestServeWaitsOutAcceptErrors(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := netip.MustParseAddrPort(ln.Addr().String())
+	done := make(chan error, 1)
+	go func() { done <- (&Server{Count: 1}).Serve(context.Background(), &flaky{Listener: ln, fails: 4}) }()
+	if _, err := (&Client{Duration: 200 * time.Millisecond, Interval: 100 * time.Millisecond}).Run(context.Background(), addr); err != nil {
+		t.Fatalf("a test after four failed accepts: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Errorf("Serve: %v", err)
+	}
+}
+
+func TestSource(t *testing.T) {
+	addr, reports := server(t, &Server{})
+	src := func(netip.Addr) (netip.Addr, error) { return netip.MustParseAddr("127.0.0.1"), nil }
+	for _, udp := range []bool{false, true} {
+		c := &Client{UDP: udp, Bitrate: 1_000_000, Duration: 200 * time.Millisecond, Interval: 100 * time.Millisecond, Source: src}
+		if _, err := c.Run(context.Background(), addr); err != nil {
+			t.Fatalf("udp=%v from 127.0.0.1: %v", udp, err)
+		}
+	}
+	if r := waitReports(t, reports, 2); len(r) != 2 || r[0].Client.Addr() != netip.MustParseAddr("127.0.0.1") {
+		t.Errorf("reports: %+v", r)
+	}
+	fail := &Client{Source: func(netip.Addr) (netip.Addr, error) { return netip.Addr{}, errors.New("no such interface") }}
+	if _, err := fail.Run(context.Background(), addr); err == nil || !strings.Contains(err.Error(), "no such interface") {
+		t.Errorf("a Source that fails: %v", err)
+	}
+}

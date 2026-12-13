@@ -113,7 +113,9 @@ type dataConn struct {
 //
 // It returns nil when Count tests have run or the context ended, an error
 // when the Server's fields are out of range (before accepting anything), and
-// the listener's error when accepting fails.
+// net.ErrClosed when ln is closed by someone else. Other errors from Accept -
+// running out of file descriptors, above all - are waited out, from 5
+// milliseconds up to a second between tries, as net/http's server does.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	defer func() { _ = ln.Close() }()
 	maxDur, maxStreams, maxRate, err := s.limits()
@@ -238,18 +240,28 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		}
 	}
 
+	var backoff time.Duration
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				continue
+			if errors.Is(err, net.ErrClosed) {
+				return err
 			}
-			return err
+			// Anything else - out of file descriptors above all - passes
+			// once connections close: wait and accept again, as net/http
+			// does, from 5 ms up to a second.
+			backoff = min(max(2*backoff, 5*time.Millisecond), time.Second)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(backoff):
+			}
+			continue
 		}
+		backoff = 0
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
