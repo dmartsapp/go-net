@@ -29,7 +29,7 @@ func randomPool() []byte {
 	poolOnce.Do(func() {
 		var seed [32]byte
 		for i := range seed {
-			seed[i] = byte(rand.Uint32())
+			seed[i] = byte(rand.Uint32()) //nolint:gosec // G404: the seed of filler bytes, not a secret
 		}
 		pool = make([]byte, poolSize+MaxUDPSize+MaxTCPBlock)
 		r := rand.NewChaCha8(seed)
@@ -120,7 +120,7 @@ func sendTCP(ctx context.Context, conn net.Conn, block int, bitrate int64, start
 	defer stop()
 	p, data := newPacer(bitrate, start), randomPool()
 	var total int64
-	off := int(rand.Uint32()) % poolSize
+	off := int(rand.Uint32()) % poolSize //nolint:gosec // G404: where in the filler to start, not a secret
 	for time.Now().Before(deadline) && p.wait(ctx, block, deadline) {
 		n, err := conn.Write(data[off : off+block])
 		total += int64(n)
@@ -142,16 +142,16 @@ type udpSender func(b []byte) error
 func sendUDP(ctx context.Context, send udpSender, t token, d Direction, stream, size int, bitrate int64, start, deadline time.Time) (bytes, packets int64) {
 	p, data := newPacer(bitrate, start), randomPool()
 	buf := make([]byte, size)
-	off := int(rand.Uint32()) % poolSize
+	off := int(rand.Uint32()) % poolSize //nolint:gosec // G404: where in the filler to start, not a secret
 	startFine := fineAt(start)
 	var seq uint64
 	for p.wait(ctx, size, deadline) && time.Now().Before(deadline) {
 		copy(buf[udpHeaderLen:], data[off:off+size-udpHeaderLen])
 		copy(buf[0:8], t[:8])
 		binary.BigEndian.PutUint64(buf[8:], seq)
-		binary.BigEndian.PutUint64(buf[16:], uint64(fineNow()-startFine))
-		binary.BigEndian.PutUint16(buf[24:], uint16(stream))
-		buf[26] = byte(d)
+		binary.BigEndian.PutUint64(buf[16:], uint64(fineNow()-startFine)) //nolint:gosec // G115: time since start, not negative
+		binary.BigEndian.PutUint16(buf[24:], uint16(stream))              //nolint:gosec // G115: a stream, 1 to MaxStreams
+		buf[26] = byte(d)                                                 //nolint:gosec // G115: a Direction, 0 to 2
 		// A full queue (ENOBUFS on the BSDs, when the interface's queue is
 		// full) is waited out, the datagram kept: skipping it would leave the
 		// rate short with no loss to show for it.
@@ -189,7 +189,7 @@ func parseUDP(b []byte, t token) (udpHeader, bool) {
 	}
 	return udpHeader{
 		seq:    binary.BigEndian.Uint64(b[8:]),
-		sentNs: int64(binary.BigEndian.Uint64(b[16:])),
+		sentNs: int64(binary.BigEndian.Uint64(b[16:])), //nolint:gosec // G115: the nanoseconds written as their bits; a bad peer spoils only its own jitter
 		stream: int(binary.BigEndian.Uint16(b[24:])),
 		dir:    Direction(b[26]),
 	}, true
@@ -313,7 +313,7 @@ func (m *meter) cut(i int, end time.Duration) Interval {
 		if m.udp {
 			c.Packets = cur.packets - prev.packets
 			c.OutOfOrder = cur.outOfOrder - prev.outOfOrder
-			c.Lost = max(int64(cur.nextSeq-prev.nextSeq)-c.Packets, 0)
+			c.Lost = max(int64(cur.nextSeq-prev.nextSeq)-c.Packets, 0) //nolint:gosec // G115: a wrapped difference comes out negative, and max makes it 0
 			c.Jitter = time.Duration(cur.jitter)
 			jitter += c.Jitter
 		}

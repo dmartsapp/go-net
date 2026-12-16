@@ -302,7 +302,7 @@ func ExampleCert_ServerTLS() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	srv := &http.Server{Addr: ":8443", TLSConfig: c.ServerTLS()}
+	srv := &http.Server{Addr: ":8443", TLSConfig: c.ServerTLS(), ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(srv.ListenAndServeTLS("", "")) // the certificate comes from TLSConfig
 }
 

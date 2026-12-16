@@ -69,3 +69,16 @@ func TestNumbers(t *testing.T) {
 		t.Error("short values decode as 0")
 	}
 }
+
+func TestAppendAttrRefusesWhatItsLengthCannotSay(t *testing.T) {
+	b := AppendAttr(nil, 1, make([]byte, maxAttrData))
+	if got := ParseAttrs(b); len(got) != 1 || len(got[0].Data) != maxAttrData {
+		t.Fatalf("the longest attribute read back as %d attributes", len(got))
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("a 65532-byte attribute was appended: its length wrapped, and the rest of it would read as attributes")
+		}
+	}()
+	AppendAttr(nil, 1, make([]byte, maxAttrData+1))
+}

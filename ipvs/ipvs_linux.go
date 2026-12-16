@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"sync"
 	"syscall"
@@ -146,7 +147,10 @@ func serviceAttrs(s Service, full bool) []byte {
 			sched = "wlc"
 		}
 		var flags uint32
-		timeout := uint32(s.Persistence / time.Second)
+		var timeout uint32
+		if p := s.Persistence / time.Second; p > 0 {
+			timeout = uint32(min(p, math.MaxUint32)) //nolint:gosec // G115: 1 to MaxUint32, bounded here
+		}
 		if timeout > 0 {
 			flags |= svcFlagPersistent
 		}

@@ -25,10 +25,10 @@ func Table() ([]Neighbour, error) {
 		return nil, fmt.Errorf("neigh: reading the neighbour table: %w", err)
 	}
 	var table unsafe.Pointer
-	if r, _, _ := getIPNetTable2.Call(uintptr(windows.AF_UNSPEC), uintptr(unsafe.Pointer(&table))); r != 0 {
+	if r, _, _ := getIPNetTable2.Call(uintptr(windows.AF_UNSPEC), uintptr(unsafe.Pointer(&table))); r != 0 { //nolint:gosec // G103: a pointer to a local, for the call to fill
 		return nil, fmt.Errorf("neigh: reading the neighbour table: %w", windows.Errno(r))
 	}
 	defer windows.FreeMibTable(table)
 	rows := *(*uint32)(table)
-	return parseWinTable(unsafe.Slice((*byte)(table), winHeader+int(rows)*winRow), names())
+	return parseWinTable(unsafe.Slice((*byte)(table), winHeader+int(rows)*winRow), names()) //nolint:gosec // G103: the table Windows gave, as long as its header says
 }

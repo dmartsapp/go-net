@@ -29,7 +29,7 @@ func parseNdMsg(b []byte, order binary.ByteOrder, names map[int]string) (n Neigh
 		return Neighbour{}, false, false, errors.New("neigh: a neighbour message shorter than its header")
 	}
 	family := b[0]
-	n.Index = int(int32(order.Uint32(b[4:8])))
+	n.Index = int(int32(order.Uint32(b[4:8]))) //nolint:gosec // G115: ndm_ifindex is a C int, read back as one
 	n.State = State(order.Uint16(b[8:10]))
 	n.Router = b[10]&ntfRouter != 0
 	n.Interface = names[n.Index]

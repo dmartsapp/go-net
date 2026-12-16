@@ -93,7 +93,7 @@ func AnnounceAsRoot(ip netip.Addr, opts ...Option) error {
 	msg = append(msg, optTLLA, 1)
 	msg = append(msg, mac...)
 	all := netip.MustParseAddr("ff02::1")
-	return syscall.Sendto(fd, msg, 0, &syscall.SockaddrInet6{Addr: all.As16(), ZoneId: uint32(index)})
+	return syscall.Sendto(fd, msg, 0, &syscall.SockaddrInet6{Addr: all.As16(), ZoneId: uint32(index)}) //nolint:gosec // G115: an index the kernel gave: 1 to MaxInt32
 }
 
 func probeARP(index int, mac net.HardwareAddr, vips []netip.Addr, out map[netip.Addr]net.HardwareAddr) (func(deadline time.Time, wait time.Duration) error, error) {
@@ -173,7 +173,7 @@ func probeNS(index int, mac net.HardwareAddr, src netip.Addr, vips []netip.Addr,
 				msg = append(msg, mac...)
 				v := vip.As16()
 				solicited := [16]byte{0xff, 0x02, 10: 0, 11: 0x01, 12: 0xff, 13: v[13], 14: v[14], 15: v[15]}
-				if err := sendto(fd, msg, &syscall.SockaddrInet6{Addr: solicited, ZoneId: uint32(index)}, "sending a neighbor solicitation"); err != nil {
+				if err := sendto(fd, msg, &syscall.SockaddrInet6{Addr: solicited, ZoneId: uint32(index)}, "sending a neighbor solicitation"); err != nil { //nolint:gosec // G115: an index the kernel gave: 1 to MaxInt32
 					return err
 				}
 			}
@@ -280,7 +280,7 @@ func icmp6Socket(index int, src netip.Addr) (int, error) {
 	}
 	sa := &syscall.SockaddrInet6{Addr: src.As16()}
 	if src.IsLinkLocalUnicast() {
-		sa.ZoneId = uint32(index)
+		sa.ZoneId = uint32(index) //nolint:gosec // G115: an index the kernel gave: 1 to MaxInt32
 	}
 	if err := syscall.Bind(fd, sa); err != nil {
 		_ = syscall.Close(fd)

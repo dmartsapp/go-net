@@ -134,7 +134,7 @@ func ExampleServer() {
 			}
 		},
 	}
-	ln, err := net.Listen("tcp", ":5201")
+	ln, err := net.Listen("tcp", ":5201") //nolint:gosec // G102: a speed test server is for other machines to reach
 	if err != nil {
 		log.Fatal(err)
 	}

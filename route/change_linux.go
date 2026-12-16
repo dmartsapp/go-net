@@ -5,6 +5,7 @@ package route
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"syscall"
 
@@ -31,7 +32,7 @@ func rtmsg(r Route) ([]byte, error) {
 	if p.Addr().Is4() {
 		b[0] = syscall.AF_INET
 	}
-	b[1] = byte(p.Bits())
+	b[1] = byte(p.Bits()) //nolint:gosec // G115: a prefix length, 0 to 128
 	b[4] = rtTableMain
 	b[5] = rtProtoStatic
 	b[7] = rtnUnicast
@@ -55,7 +56,7 @@ func rtmsg(r Route) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		b = netlink.AppendAttr(b, syscall.RTA_OIF, netlink.U32(uint32(ifc.Index)))
+		b = netlink.AppendAttr(b, syscall.RTA_OIF, netlink.U32(uint32(ifc.Index))) //nolint:gosec // G115: an index the kernel gave: 1 to MaxInt32
 	}
 	if r.Gateway.IsValid() {
 		gw := r.Gateway.Unmap()
@@ -65,7 +66,10 @@ func rtmsg(r Route) ([]byte, error) {
 		b = netlink.AppendAttr(b, syscall.RTA_GATEWAY, gw.AsSlice())
 	}
 	if r.HasMetric || r.Metric != 0 {
-		b = netlink.AppendAttr(b, syscall.RTA_PRIORITY, netlink.U32(uint32(r.Metric)))
+		if r.Metric < 0 || int64(r.Metric) > math.MaxUint32 {
+			return nil, fmt.Errorf("route: metric %d is not 0 to 4294967295", r.Metric)
+		}
+		b = netlink.AppendAttr(b, syscall.RTA_PRIORITY, netlink.U32(uint32(r.Metric))) //nolint:gosec // G115: 0 to MaxUint32, checked above
 	}
 	return b, nil
 }
@@ -76,17 +80,18 @@ func rtmsg(r Route) ([]byte, error) {
 //
 // The route is built from r: Prefix (required; masked, so 192.0.2.7/24 is
 // 192.0.2.0/24), Gateway and Interface (either may be left out, not both; a
-// link-local gateway's zone names the interface when Interface is ""),
-// Metric (sent when HasMetric is set or Metric is not 0; the kernel's default
-// is 0 for IPv4 and 1024 for IPv6), or, with Reject, an unreachable route
-// (Gateway and Interface ignored). Scoped is ignored. The route goes into the
-// main table with protocol "static", as ip route add would put it. A route
+// link-local gateway's zone names the interface when Interface is ""), Metric
+// (sent when HasMetric is set or Metric is not 0; 0 to 4294967295; the kernel's
+// default is 0 for IPv4 and 1024 for IPv6), or, with Reject, an unreachable
+// route (Gateway and Interface ignored). Scoped is ignored. The route goes into
+// the main table with protocol "static", as ip route add would put it. A route
 // with no Gateway is on-link (scope link).
 //
-// An invalid Prefix, an Interface that does not exist, or a Gateway of the
-// other family fails before anything is sent. The kernel's errors are
-// wrapped with the route, so errors.Is finds the errno (syscall.ENETUNREACH
-// for a gateway on no connected network, for one). It needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
+// An invalid Prefix, an Interface that does not exist, a Gateway of the other
+// family, or a Metric outside 0 to 4294967295 fails before anything is sent.
+// The kernel's errors are wrapped with the route, so errors.Is finds the errno
+// (syscall.ENETUNREACH for a gateway on no connected network, for one). It
+// needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func AddAsRoot(r Route) error {
 	b, err := rtmsg(r)
 	if err != nil {
@@ -101,17 +106,18 @@ func AddAsRoot(r Route) error {
 //
 // The route is built from r: Prefix (required; masked, so 192.0.2.7/24 is
 // 192.0.2.0/24), Gateway and Interface (either may be left out, not both; a
-// link-local gateway's zone names the interface when Interface is ""),
-// Metric (sent when HasMetric is set or Metric is not 0; the kernel's default
-// is 0 for IPv4 and 1024 for IPv6), or, with Reject, an unreachable route
-// (Gateway and Interface ignored). Scoped is ignored. The route goes into the
-// main table with protocol "static", as ip route add would put it. A route
+// link-local gateway's zone names the interface when Interface is ""), Metric
+// (sent when HasMetric is set or Metric is not 0; 0 to 4294967295; the kernel's
+// default is 0 for IPv4 and 1024 for IPv6), or, with Reject, an unreachable
+// route (Gateway and Interface ignored). Scoped is ignored. The route goes into
+// the main table with protocol "static", as ip route add would put it. A route
 // with no Gateway is on-link (scope link).
 //
-// An invalid Prefix, an Interface that does not exist, or a Gateway of the
-// other family fails before anything is sent. The kernel's errors are
-// wrapped with the route, so errors.Is finds the errno (syscall.ENETUNREACH
-// for a gateway on no connected network, for one). It needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
+// An invalid Prefix, an Interface that does not exist, a Gateway of the other
+// family, or a Metric outside 0 to 4294967295 fails before anything is sent.
+// The kernel's errors are wrapped with the route, so errors.Is finds the errno
+// (syscall.ENETUNREACH for a gateway on no connected network, for one). It
+// needs root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func ReplaceAsRoot(r Route) error {
 	b, err := rtmsg(r)
 	if err != nil {

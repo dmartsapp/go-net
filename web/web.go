@@ -693,7 +693,7 @@ func ParseURL(s string) (*url.URL, error) {
 func (c *Checker) wait(interval time.Duration) time.Duration {
 	d := max(interval, 0)
 	if c.Jitter > 0 {
-		d += rand.N(c.Jitter)
+		d += rand.N(c.Jitter) //nolint:gosec // G404: jitter for a wait, not a secret
 	}
 	return d
 }

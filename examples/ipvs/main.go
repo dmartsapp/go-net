@@ -88,7 +88,10 @@ func main() {
 		err = c.Flush()
 	case "start-sync":
 		need(args, 3)
-		id, _ := strconv.Atoi(args[2])
+		id, perr := strconv.ParseUint(args[2], 10, 32)
+		if perr != nil {
+			die(perr)
+		}
 		err = c.AddDaemon(ipvs.Daemon{Master: args[0] == "master", Interface: args[1], SyncID: uint32(id)})
 	case "stop-sync":
 		need(args, 1)
@@ -150,7 +153,10 @@ func dest(a string, opts map[string]string) ipvs.Dest {
 		d.Addr = netip.MustParseAddr(a)
 	}
 	if w, ok := opts["weight"]; ok {
-		n, _ := strconv.Atoi(w)
+		n, err := strconv.ParseUint(w, 10, 32)
+		if err != nil {
+			die(err)
+		}
 		d.Weight = uint32(n)
 	}
 	if v, ok := opts["via"]; ok {

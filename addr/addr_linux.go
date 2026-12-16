@@ -24,8 +24,8 @@ func ifaddrmsg(a netip.Addr, bits, index int) []byte {
 	if a.Is4() {
 		b[0] = syscall.AF_INET
 	}
-	b[1] = uint8(bits)
-	netlink.Native.PutUint32(b[4:8], uint32(index))
+	b[1] = uint8(bits)                              //nolint:gosec // G115: a prefix length, 0 to 128
+	netlink.Native.PutUint32(b[4:8], uint32(index)) //nolint:gosec // G115: an index the kernel gave: 1 to MaxInt32
 	return b
 }
 
@@ -45,7 +45,7 @@ func body(index int, ifname string, p netip.Prefix, o settings, lifetime time.Du
 	b = netlink.AppendAttr(b, syscall.IFA_ADDRESS, a.AsSlice())
 	if o.flags != 0 {
 		b = netlink.AppendAttr(b, ifaFlags, netlink.U32(o.flags))
-		b[2] = uint8(o.flags) // ifa_flags, for kernels that read only that
+		b[2] = uint8(o.flags) //nolint:gosec // G115: ifa_flags, the low 8 bits, for kernels that read only that
 	}
 	if o.proto != 0 {
 		b = netlink.AppendAttr(b, ifaProto, []byte{o.proto})
@@ -53,7 +53,7 @@ func body(index int, ifname string, p netip.Prefix, o settings, lifetime time.Du
 	if lifetime > 0 {
 		// struct ifa_cacheinfo: preferred and valid lifetimes, in seconds; the
 		// kernel fills in the timestamps.
-		secs := uint32(lifetime / time.Second)
+		secs := uint32(lifetime / time.Second) //nolint:gosec // G115: PutAsRoot and PutAllAsRoot refuse more than maxLease
 		ci := make([]byte, 16)
 		netlink.Native.PutUint32(ci[0:4], secs)
 		netlink.Native.PutUint32(ci[4:8], secs)
@@ -62,8 +62,13 @@ func body(index int, ifname string, p netip.Prefix, o settings, lifetime time.Du
 	return b
 }
 
+// maxLease is the longest lifetime PutAsRoot takes, in seconds: the kernel
+// reads 0xffffffff as forever.
+const maxLease = 4294967294
+
 var (
 	errShortLease = errors.New("addr: a lease is a second or more")
+	errLongLease  = errors.New("addr: a lease is at most 4294967294 seconds (about 136 years)")
 	errNoPrefix   = errors.New("addr: an address that is not set")
 )
 
@@ -147,6 +152,9 @@ func PutAsRoot(p netip.Prefix, lifetime time.Duration, opts ...Option) error {
 	if lifetime < time.Second {
 		return errShortLease
 	}
+	if lifetime/time.Second > maxLease {
+		return errLongLease
+	}
 	return one(p, opts, lifetime, putFlags)
 }
 
@@ -169,6 +177,9 @@ func PutAllAsRoot(ps []netip.Prefix, lifetime time.Duration, opts ...Option) (ma
 	}
 	if lifetime < time.Second {
 		return failed, errShortLease
+	}
+	if lifetime/time.Second > maxLease {
+		return failed, errLongLease
 	}
 	reqs, errs, err := requests(ps, options(opts), lifetime, putFlags)
 	if err != nil {

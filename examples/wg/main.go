@@ -111,7 +111,7 @@ func readKey(path string) (wg.Key, error) {
 	if path == "-" {
 		b, err = io.ReadAll(os.Stdin)
 	} else {
-		b, err = os.ReadFile(path)
+		b, err = os.ReadFile(path) //nolint:gosec // G304: the file named on the command line
 	}
 	if err != nil {
 		return wg.Key{}, err

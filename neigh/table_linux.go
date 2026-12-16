@@ -67,7 +67,7 @@ func ndmsg(index int, ip netip.Addr, state State) []byte {
 	if ip.Is4() {
 		b[0] = syscall.AF_INET
 	}
-	netlink.Native.PutUint32(b[4:8], uint32(int32(index)))
+	netlink.Native.PutUint32(b[4:8], uint32(int32(index))) //nolint:gosec // G115: an index the kernel gave: 1 to MaxInt32
 	netlink.Native.PutUint16(b[8:10], uint16(state))
 	return b
 }

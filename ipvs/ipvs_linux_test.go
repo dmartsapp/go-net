@@ -4,6 +4,7 @@ package ipvs
 
 import (
 	"errors"
+	"math"
 	"net/netip"
 	"os"
 	"strings"
@@ -245,5 +246,19 @@ func TestRootSyncDaemons(t *testing.T) {
 	}
 	if ds, _ := c.Daemons(); len(ds) != 1 || ds[0] != backup {
 		t.Errorf("after stopping the master: %+v", ds)
+	}
+}
+
+func TestPersistenceUnderASecondIsOff(t *testing.T) {
+	for _, p := range []time.Duration{-time.Hour, -1, 0, 999 * time.Millisecond} {
+		s := Service{Addr: netip.MustParseAddr("192.0.2.10"), Protocol: TCP, Port: 80, Persistence: p}
+		got, ok := parseService(netlink.ParseAttrs(serviceAttrs(s, true))[0].Data)
+		if !ok || got.Persistence != 0 {
+			t.Errorf("persistence %v read back as %v %v", p, got.Persistence, ok)
+		}
+	}
+	s := Service{Addr: netip.MustParseAddr("192.0.2.10"), Protocol: TCP, Port: 80, Persistence: 1 << 62}
+	if got, _ := parseService(netlink.ParseAttrs(serviceAttrs(s, true))[0].Data); got.Persistence != math.MaxUint32*time.Second {
+		t.Errorf("a persistence past 32 bits of seconds read back as %v", got.Persistence)
 	}
 }

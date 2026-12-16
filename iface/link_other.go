@@ -87,8 +87,9 @@ func AddVethAsRoot(name string, opts ...Option) (Link, error) { return Link{}, e
 // SetMTUAsRoot sets the interface's MTU in bytes: the largest packet it sends,
 // IP header included (1500 on Ethernet). The range depends on the interface's
 // kind: a NIC's driver sets one, veth starts at 68, and a dummy takes any
-// value; one outside it fails with syscall.EINVAL. Below 1280 the kernel turns
-// IPv6 off on the interface. An interface that does not exist fails before
+// value; one outside it fails with syscall.EINVAL - and one below 0 or above
+// 2147483647 does before anything is sent. Below 1280 the kernel turns IPv6
+// off on the interface. An interface that does not exist fails before
 // anything is sent, with an error that wraps net.InterfaceByName's. It needs
 // root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 //

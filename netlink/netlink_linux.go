@@ -12,7 +12,7 @@ import (
 
 var seq atomic.Uint32
 
-func init() { seq.Store(uint32(time.Now().UnixNano())) }
+func init() { seq.Store(uint32(time.Now().UnixNano())) } //nolint:gosec // G115: the low bits, as a starting sequence number
 
 // ReceiveTimeout (5 seconds) bounds each read of a socket's answer. A request
 // whose answer does not arrive in that time fails with an error that wraps
@@ -63,7 +63,7 @@ func (c *Conn) send(r Request) (uint32, error) {
 	s := seq.Add(1)
 	msg := make([]byte, syscall.NLMSG_HDRLEN, syscall.NLMSG_HDRLEN+len(r.Body))
 	msg = append(msg, r.Body...)
-	Native.PutUint32(msg[0:4], uint32(len(msg)))
+	Native.PutUint32(msg[0:4], uint32(len(msg))) //nolint:gosec // G115: the kernel refuses a message longer than its socket buffer, far below 4 GiB
 	Native.PutUint16(msg[4:6], r.Type)
 	Native.PutUint16(msg[6:8], r.Flags|FlagRequest)
 	Native.PutUint32(msg[8:12], s)
@@ -93,8 +93,8 @@ func errno(data []byte) error {
 	if len(data) < 4 {
 		return errors.New("netlink: a short error message")
 	}
-	if e := int32(Native.Uint32(data[0:4])); e != 0 {
-		return syscall.Errno(-e)
+	if e := int32(Native.Uint32(data[0:4])); e != 0 { //nolint:gosec // G115: nlmsgerr's error is a C int, read back as one
+		return syscall.Errno(-e) //nolint:gosec // G115: the kernel sends the errno negated
 	}
 	return nil
 }

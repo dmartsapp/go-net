@@ -71,7 +71,7 @@ func sockaddr(fam *family, laddr string) (unix.Sockaddr, error) {
 	sa := &unix.SockaddrInet6{Addr: a.As16()}
 	if zone := a.Zone(); zone != "" {
 		if ifi, err := net.InterfaceByName(zone); err == nil {
-			sa.ZoneId = uint32(ifi.Index)
+			sa.ZoneId = uint32(ifi.Index) //nolint:gosec // G115: an index the kernel gave: 1 to MaxInt32
 		} else if n, nerr := strconv.ParseUint(zone, 10, 32); nerr == nil {
 			sa.ZoneId = uint32(n)
 		} else {

@@ -60,7 +60,7 @@ func setDevice(name string, private *Key, listen int, peers ...setPeer) []byte {
 		b = netlink.AppendAttr(b, devPrivateKey, private[:])
 	}
 	if listen >= 0 {
-		b = netlink.AppendAttr(b, devListenPort, netlink.U16(uint16(listen)))
+		b = netlink.AppendAttr(b, devListenPort, netlink.U16(uint16(listen))) //nolint:gosec // G115: 0 to 65535: AddAsRoot checks it
 	}
 	if len(peers) > 0 {
 		var list []byte
@@ -94,7 +94,7 @@ func (p setPeer) encode() []byte {
 		b = netlink.AppendAttr(b, peerEndpoint, sockaddr(p.endpoint, p.scope))
 	}
 	if p.keepAlive >= 0 {
-		b = netlink.AppendAttr(b, peerKeepAlive, netlink.U16(uint16(p.keepAlive)))
+		b = netlink.AppendAttr(b, peerKeepAlive, netlink.U16(uint16(p.keepAlive))) //nolint:gosec // G115: 0 to 65535: SetPeerAsRoot checks it
 	}
 	if len(p.allowed) > 0 {
 		var list []byte
@@ -106,7 +106,7 @@ func (p setPeer) encode() []byte {
 			}
 			e := netlink.AppendAttr(nil, allowedFamily, netlink.U16(fam))
 			e = netlink.AppendAttr(e, allowedAddr, a.Addr().AsSlice())
-			e = netlink.AppendAttr(e, allowedMask, []byte{byte(a.Bits())})
+			e = netlink.AppendAttr(e, allowedMask, []byte{byte(a.Bits())}) //nolint:gosec // G115: a prefix length, 0 to 128
 			list = netlink.AppendNested(list, 0, e)
 		}
 		b = netlink.AppendNested(b, peerAllowedIPs, list)
@@ -201,7 +201,7 @@ func parsePeer(attrs []netlink.Attr) Peer {
 			p.KeepAlive = time.Duration(netlink.Uint16(a.Data)) * time.Second
 		case peerLastHandshake:
 			if len(a.Data) >= 16 {
-				sec, nsec := int64(netlink.Native.Uint64(a.Data[0:8])), int64(netlink.Native.Uint64(a.Data[8:16]))
+				sec, nsec := int64(netlink.Native.Uint64(a.Data[0:8])), int64(netlink.Native.Uint64(a.Data[8:16])) //nolint:gosec // G115: the kernel's __kernel_timespec, signed, read back as its bits
 				if sec != 0 || nsec != 0 {
 					p.LastHandshake = time.Unix(sec, nsec)
 				}

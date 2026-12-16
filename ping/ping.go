@@ -442,7 +442,7 @@ func (r *run) answered() bool {
 func (r *run) wait() time.Duration {
 	d := max(r.interval, 0)
 	if r.p.Jitter > 0 {
-		d += rand.N(r.p.Jitter)
+		d += rand.N(r.p.Jitter) //nolint:gosec // G404: jitter for a wait, not a secret
 	}
 	return d
 }

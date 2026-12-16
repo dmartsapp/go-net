@@ -171,7 +171,7 @@ func importName(im *ast.ImportSpec, path string) string {
 }
 
 func latestTag(root, name string) string {
-	b, err := exec.Command("git", "-C", root, "tag", "-l", name+"/v*", "--sort=-v:refname").Output()
+	b, err := exec.Command("git", "-C", root, "tag", "-l", name+"/v*", "--sort=-v:refname").Output() //nolint:gosec // G204: git, given the repository and a module name of our own
 	if err != nil {
 		return ""
 	}

@@ -146,7 +146,11 @@ func options(words []string) []iface.Option {
 		case "local":
 			opts = append(opts, iface.LocalEnd(netip.MustParseAddr(v)))
 		case "ttl":
-			opts = append(opts, iface.TTL(uint8(n)))
+			ttl, err := strconv.ParseUint(v, 10, 8)
+			if err != nil {
+				die(err)
+			}
+			opts = append(opts, iface.TTL(uint8(ttl)))
 		default:
 			die(fmt.Errorf("%q: not an option (noarp, down, index=N, peer=NAME, peer-index=N, local=ADDR, ttl=N)", w))
 		}

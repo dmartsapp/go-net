@@ -52,7 +52,10 @@
 // answers are never matched to the wrong request.
 package netlink
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"fmt"
+)
 
 // Protocols, the third argument of socket(AF_NETLINK, SOCK_RAW, protocol),
 // for [Dial] and [Execute]. Any other NETLINK_* number from linux/netlink.h
@@ -146,17 +149,26 @@ type Attr struct {
 	Data []byte
 }
 
+// maxAttrData is the most data an attribute can hold: its length, a 16-bit
+// count, includes the four-byte header.
+const maxAttrData = 0xffff - 4
+
 // AppendAttr appends one attribute to b and returns the extended slice, as
 // append does: a four-byte header (length, then typ, both in [Native] order),
 // data, then zero bytes up to the next multiple of four. The length counts
 // the header and data, not the padding, as the kernel expects.
 //
 // data may be empty (a flag attribute) and is copied. Its length must be at
-// most 65531 bytes, the most a 16-bit length can describe with the header; a
-// longer value makes an attribute the kernel will reject.
+// most 65531 bytes, the most a 16-bit length can describe with the header:
+// AppendAttr panics on a longer one, since its length would wrap and the rest
+// of data would be read as attributes of their own. Check the length of data
+// that comes from outside before.
 func AppendAttr(b []byte, typ uint16, data []byte) []byte {
+	if len(data) > maxAttrData {
+		panic(fmt.Sprintf("netlink: a %d-byte attribute is longer than the %d bytes a netlink attribute can hold", len(data), maxAttrData))
+	}
 	var h [4]byte
-	Native.PutUint16(h[0:2], uint16(4+len(data)))
+	Native.PutUint16(h[0:2], uint16(4+len(data))) //nolint:gosec // G115: at most 4+65531, checked above
 	Native.PutUint16(h[2:4], typ)
 	b = append(b, h[:]...)
 	b = append(b, data...)

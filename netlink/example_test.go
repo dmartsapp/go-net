@@ -34,7 +34,7 @@ func Example() {
 		if m.Type != rtmNewLink || len(m.Data) < sizeofIfInfomsg {
 			continue
 		}
-		index := int32(netlink.Native.Uint32(m.Data[4:8]))
+		index := int32(netlink.Native.Uint32(m.Data[4:8])) //nolint:gosec // G115: ifi_index is a C int, read back as one
 		var name string
 		var mtu uint32
 		for _, a := range netlink.ParseAttrs(m.Data[sizeofIfInfomsg:]) {

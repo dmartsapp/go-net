@@ -109,7 +109,10 @@ func (c *common) withOut() *common {
 	c.out = c.fs.String("out", ".", "where to write NAME.crt and NAME.key")
 	return c
 }
-func (c *common) withName(def string) *common { c.name = c.fs.String("name", def, "its name"); return c }
+func (c *common) withName(def string) *common {
+	c.name = c.fs.String("name", def, "its name")
+	return c
+}
 func (c *common) withKey() *common {
 	c.key = c.fs.String("key", "", "the key's algorithm (default P384 for a CA, P256 otherwise)")
 	return c
@@ -258,7 +261,7 @@ func request(args []string) error {
 	if err := os.WriteFile(base+".key", kp, 0o600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(base+".csr", csr, 0o644); err != nil {
+	if err := os.WriteFile(base+".csr", csr, 0o644); err != nil { //nolint:gosec // G306: a certificate request is public
 		return err
 	}
 	fmt.Printf("%s.key, %s.csr: send the .csr to the CA, keep the .key\n", base, base)
@@ -276,7 +279,7 @@ func sign(args []string) error {
 		return errors.New("sign: give one request file")
 	}
 	file := c.fs.Arg(0)
-	b, err := os.ReadFile(file)
+	b, err := os.ReadFile(file) //nolint:gosec // G304: the file named on the command line
 	if err != nil {
 		return err
 	}
@@ -298,7 +301,7 @@ func sign(args []string) error {
 
 // first reads the first certificate in a file.
 func first(file string) (*x509.Certificate, []*x509.Certificate, error) {
-	b, err := os.ReadFile(file)
+	b, err := os.ReadFile(file) //nolint:gosec // G304: the file named on the command line
 	if err != nil {
 		return nil, nil, err
 	}
@@ -378,7 +381,7 @@ func crl(args []string) error {
 		return err
 	}
 	// Kept as crl.pem too: Load reads it back, so CRL numbers keep going up.
-	if err := os.WriteFile(filepath.Join(*c.ca, "crl.pem"), b, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(*c.ca, "crl.pem"), b, 0o644); err != nil { //nolint:gosec // G306: a revocation list is public
 		return err
 	}
 	_, err = os.Stdout.Write(b)
@@ -390,7 +393,7 @@ func show(files []string) error {
 		return errors.New("show: give files")
 	}
 	for _, f := range files {
-		b, err := os.ReadFile(f)
+		b, err := os.ReadFile(f) //nolint:gosec // G304: a file named on the command line
 		if err != nil {
 			return err
 		}

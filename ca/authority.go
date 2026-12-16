@@ -593,11 +593,11 @@ func (a *Authority) Save(dir string) error {
 // this CA's. It does not check that the CA is still valid: making a
 // certificate with an expired CA is the error.
 func Load(dir string) (*Authority, error) {
-	cb, err := os.ReadFile(filepath.Join(dir, certFile))
+	cb, err := os.ReadFile(filepath.Join(dir, certFile)) //nolint:gosec // G304: the caller's directory, and a name of our own
 	if err != nil {
 		return nil, fmt.Errorf("ca: %w", err)
 	}
-	kb, err := os.ReadFile(filepath.Join(dir, keyFile))
+	kb, err := os.ReadFile(filepath.Join(dir, keyFile)) //nolint:gosec // G304: the caller's directory, and a name of our own
 	if err != nil {
 		return nil, fmt.Errorf("ca: %w", err)
 	}
@@ -617,7 +617,7 @@ func Load(dir string) (*Authority, error) {
 		return nil, fmt.Errorf("ca: %s is not a CA's certificate", certFile)
 	}
 	a := &Authority{Cert: certs[0], Key: key, Chain: certs[1:]}
-	if b, err := os.ReadFile(filepath.Join(dir, crlFile)); err == nil {
+	if b, err := os.ReadFile(filepath.Join(dir, crlFile)); err == nil { //nolint:gosec // G304: the caller's directory, and a name of our own
 		block, _ := pem.Decode(b)
 		if block == nil {
 			return nil, fmt.Errorf("ca: %s holds no CRL", crlFile)

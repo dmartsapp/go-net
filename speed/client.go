@@ -274,8 +274,8 @@ func (ss *session) closeAll() {
 // openDatagram is a UDP stream's introduction: the whole token, the
 // direction and the stream.
 func openDatagram(t token, d Direction, stream int) []byte {
-	b := append(append([]byte(nil), t[:]...), byte(d))
-	return append(b, byte(stream>>8), byte(stream))
+	b := append(append([]byte(nil), t[:]...), byte(d)) //nolint:gosec // G115: a Direction, 0 to 2
+	return append(b, byte(stream>>8), byte(stream))    //nolint:gosec // G115: a stream, 1 to MaxStreams, as two bytes
 }
 
 const openDatagramLen = tokenLen + 1 + 2

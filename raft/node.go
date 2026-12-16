@@ -177,7 +177,7 @@ func memberID(cfg Config) (string, error) {
 		return "", fmt.Errorf("raft: %w", err)
 	}
 	file := filepath.Join(cfg.Dir, "id")
-	if b, err := os.ReadFile(file); err == nil {
+	if b, err := os.ReadFile(file); err == nil { //nolint:gosec // G304: the caller's directory, and a name of our own
 		kept := strings.TrimSpace(string(b))
 		if cfg.ID != "" && cfg.ID != kept {
 			return "", fmt.Errorf("raft: %s is member %q, not %q", cfg.Dir, kept, cfg.ID)

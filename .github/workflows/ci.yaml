@@ -27,14 +27,24 @@ jobs:
           go-version-file: ${{ matrix.module }}/go.mod
           check-latest: true
 
-      - name: Run linting
-        uses: reviewdog/action-golangci-lint@v2
+      # golangci-lint with .golangci.yml at the root, gosec included: any
+      # finding fails the job. A file built for one system only is linted only
+      # when GOOS is that system, so Linux, macOS and Windows are each linted.
+      # The version is pinned, so a newer linter's new checks come in by a
+      # change here, not by surprise on an unrelated push.
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@v9
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          workdir: ${{ matrix.module }}
-          reporter: github-pr-review
-          fail_level: error
-          level: info
+          version: v2.15.0
+          install-only: true
+
+      - name: Run linting (Linux, macOS and Windows files)
+        working-directory: ${{ matrix.module }}
+        run: |
+          for os in linux darwin windows; do
+            echo "== GOOS=$os"
+            GOOS=$os golangci-lint run ./... || exit 1
+          done
 
       - name: Run vulnerability check
         uses: golang/govulncheck-action@v1

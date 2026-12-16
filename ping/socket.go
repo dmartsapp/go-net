@@ -1,8 +1,8 @@
 package ping
 
 import (
+	"crypto/rand"
 	"encoding/binary"
-	"math/rand/v2"
 	"net"
 	"net/netip"
 	"runtime"
@@ -45,10 +45,15 @@ func familyOf(a netip.Addr) *family {
 // echoIDs gives every socket its own ICMP identifier, counting up from a random
 // start: unique within the process, and random between processes. On macOS and
 // on raw sockets every echo reply on the host reaches every ICMP socket, and the
-// identifier is how a socket tells its replies from other pings'.
+// identifier is how a socket tells its replies from other pings'. The start
+// comes from crypto/rand, so another host cannot guess it to fake replies.
 var echoIDs atomic.Uint32
 
-func init() { echoIDs.Store(rand.Uint32()) }
+func init() {
+	var b [4]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read does not fail: the program stops first
+	echoIDs.Store(binary.BigEndian.Uint32(b[:]))
+}
 
 func nextID() int { return int(echoIDs.Add(1) & 0xffff) }
 
@@ -191,9 +196,9 @@ func (s *socket) drainErrors(buf []byte, at time.Duration) []event {
 }
 
 func (s *socket) key(addr netip.Addr, id, seq int) key {
-	k := key{addr: addr.WithZone(""), seq: uint16(seq)}
+	k := key{addr: addr.WithZone(""), seq: uint16(seq)} //nolint:gosec // G115: ICMP's sequence is 16 bits: it wraps, as the packet's does
 	if !s.kernelID {
-		k.id = uint16(id)
+		k.id = uint16(id) //nolint:gosec // G115: ICMP's identifier is 16 bits, as the packet's is
 	}
 	return k
 }

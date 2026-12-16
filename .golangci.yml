@@ -1,0 +1,28 @@
+# golangci-lint, for every module: golangci-lint looks for this file from the
+# module's directory up, so `make lint` and CI's per-module lint both read it.
+version: "2"
+
+# Every finding, not the first few of each kind.
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+linters:
+  # The default set (errcheck, govet, ineffassign, staticcheck, unused), and
+  # gosec: the security checks run on every change, not once in a while.
+  enable:
+    - gosec
+  exclusions:
+    rules:
+      # Tests are not shipped: their files, servers and conversions are made up
+      # on purpose. The examples (example_test.go) are shipped, as the docs
+      # site's code to copy, and are checked like the code.
+      # (Every _test.go but example_test.go: Go's regexp has no lookahead.)
+      - path: '(^|/)([^/]{0,6}|[^/]{8,}|[^e/][^/]{6}|e[^x/][^/]{5}|ex[^a/][^/]{4}|exa[^m/][^/]{3}|exam[^p/][^/]{2}|examp[^l/][^/]|exampl[^e/])_test\.go$'
+        linters:
+          - gosec
+      # The test helpers that put a test in a network namespace of its own:
+      # only tests import them.
+      - path: '(^|/)internal/testns/'
+        linters:
+          - gosec

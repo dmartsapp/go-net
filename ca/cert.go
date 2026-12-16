@@ -73,7 +73,7 @@ func (c *Cert) Save(dir, name string) error {
 // dir/name.key, which must be the certificate's key. It does not verify the
 // chain or the dates: Authority.Check does.
 func LoadCert(dir, name string) (*Cert, error) {
-	cb, err := os.ReadFile(filepath.Join(dir, name+".crt"))
+	cb, err := os.ReadFile(filepath.Join(dir, name+".crt")) //nolint:gosec // G304: the file the caller names
 	if err != nil {
 		return nil, fmt.Errorf("ca: %w", err)
 	}
@@ -82,7 +82,7 @@ func LoadCert(dir, name string) (*Cert, error) {
 		return nil, err
 	}
 	c := &Cert{Leaf: certs[0], Chain: certs[1:]}
-	kb, err := os.ReadFile(filepath.Join(dir, name+".key"))
+	kb, err := os.ReadFile(filepath.Join(dir, name+".key")) //nolint:gosec // G304: the file the caller names
 	if errors.Is(err, os.ErrNotExist) {
 		return c, nil
 	}

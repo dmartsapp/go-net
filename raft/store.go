@@ -164,17 +164,17 @@ func decodeLog(b []byte, l *hraft.Log) error {
 	l.Term = binary.BigEndian.Uint64(b[9:17])
 	l.Type = hraft.LogType(b[17])
 	l.AppendedAt = time.Time{}
-	if at := int64(binary.BigEndian.Uint64(b[18:26])); at != 0 {
+	if at := int64(binary.BigEndian.Uint64(b[18:26])); at != 0 { //nolint:gosec // G115: UnixNano, written as its bits
 		l.AppendedAt = time.Unix(0, at)
 	}
 	rest := b[26:]
 	field := func() ([]byte, bool) {
 		n, w := binary.Uvarint(rest)
-		if w <= 0 || n > uint64(len(rest)-w) {
+		if w <= 0 || n > uint64(len(rest)-w) { //nolint:gosec // G115: not negative: Uvarint read w of rest's bytes
 			return nil, false
 		}
-		v := append([]byte(nil), rest[w:w+int(n)]...)
-		rest = rest[w+int(n):]
+		v := append([]byte(nil), rest[w:w+int(n)]...) //nolint:gosec // G115: n fits in rest, checked above
+		rest = rest[w+int(n):]                        //nolint:gosec // G115: n fits in rest, checked above
 		return v, true
 	}
 	var ok bool

@@ -17,7 +17,7 @@ func query(proc *syscall.LazyProc) int64 {
 		return 0
 	}
 	var v int64
-	if r, _, _ := syscall.SyscallN(proc.Addr(), uintptr(unsafe.Pointer(&v))); r == 0 {
+	if r, _, _ := syscall.SyscallN(proc.Addr(), uintptr(unsafe.Pointer(&v))); r == 0 { //nolint:gosec // G103: a pointer to a local, for the call to fill
 		return 0
 	}
 	return v

@@ -61,8 +61,8 @@ func controlPreamble() []byte {
 func dataPreamble(t token, d Direction, stream int) []byte {
 	b := append([]byte(magic), kindData)
 	b = append(b, t[:]...)
-	b = append(b, byte(d))
-	return binary.BigEndian.AppendUint16(b, uint16(stream))
+	b = append(b, byte(d))                                  //nolint:gosec // G115: a Direction, 0 to 2
+	return binary.BigEndian.AppendUint16(b, uint16(stream)) //nolint:gosec // G115: a stream, 1 to MaxStreams
 }
 
 // accept is the server's yes: the test's token, and the UDP port to send to

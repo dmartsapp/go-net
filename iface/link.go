@@ -60,8 +60,8 @@ var (
 	Down Option = func(c *create) { c.down = true }
 )
 
-// Index creates the interface with index n (n at least 1), failing with
-// syscall.EEXIST if n is taken. A negative n makes the Add function fail
+// Index creates the interface with index n (1 to 2147483647), failing with
+// syscall.EEXIST if n is taken. Any other n but 0 makes the Add function fail
 // before anything is sent; 0 is the default: the kernel gives the next free
 // index, and the returned Link says which. For a veth pair it applies to the
 // first end; see [PeerIndex].

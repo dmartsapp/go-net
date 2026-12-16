@@ -342,8 +342,11 @@ func (c *Client) tcpExchange(ctx context.Context, server netip.AddrPort, req dns
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stop()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
+	if len(packed) > 0xffff {
+		return dnsmessage.Message{}, fmt.Errorf("dns: a %d-byte query is longer than the 65535 bytes TCP's length prefix can say", len(packed))
+	}
 	frame := make([]byte, 2, 2+len(packed))
-	binary.BigEndian.PutUint16(frame, uint16(len(packed)))
+	binary.BigEndian.PutUint16(frame, uint16(len(packed))) //nolint:gosec // G115: at most 65535, checked above
 	if _, err := conn.Write(append(frame, packed...)); err != nil {
 		return dnsmessage.Message{}, err
 	}

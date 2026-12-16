@@ -83,7 +83,10 @@ func split(words []string) (args []string, opts []addr.Option) {
 		case "label":
 			opts = append(opts, addr.Label(v))
 		case "proto":
-			n, _ := strconv.Atoi(v)
+			n, err := strconv.ParseUint(v, 10, 8)
+			if err != nil {
+				die(err)
+			}
 			opts = append(opts, addr.Proto(uint8(n)))
 		case "dad":
 			dad = true

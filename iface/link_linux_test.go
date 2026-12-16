@@ -4,6 +4,7 @@ package iface
 
 import (
 	"errors"
+	"math"
 	"net"
 	"net/netip"
 	"syscall"
@@ -148,6 +149,26 @@ func TestRootVethMTUAndHardwareAddr(t *testing.T) {
 		ifc, _ := net.InterfaceByName(n)
 		if l, _ := ByName(n); l.Flags&net.FlagUp != 0 || ifc == nil {
 			t.Errorf("%s: %+v, want down", n, l)
+		}
+	}
+}
+
+// overInt32 is one more than an int32 holds: a variable, so the tests still
+// build where int is 32 bits (there it wraps, and is refused all the same).
+var overInt32 = int64(math.MaxInt32) + 1
+
+func TestMTUOutOfRangeIsEINVALBeforeAnythingIsSent(t *testing.T) {
+	for _, mtu := range []int{-1, int(overInt32)} {
+		if err := SetMTUAsRoot("no-such-if0", mtu); !errors.Is(err, syscall.EINVAL) {
+			t.Errorf("MTU %d: %v", mtu, err)
+		}
+	}
+}
+
+func TestIndexOutOfRangeIsRefusedBeforeAnythingIsSent(t *testing.T) {
+	for _, c := range []create{{index: -1}, {peerIndex: -1}, {index: int(overInt32)}, {peerIndex: int(overInt32)}} {
+		if _, err := add("no-such-if0", c, nil); !errors.Is(err, errIndex) {
+			t.Errorf("index %d, peer index %d: %v", c.index, c.peerIndex, err)
 		}
 	}
 }

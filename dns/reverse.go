@@ -184,7 +184,7 @@ func (r *Reverser) Run(ctx context.Context, addrs ...netip.Addr) ([]ReverseResul
 			if !first {
 				wait := max(interval, 0)
 				if r.Jitter > 0 {
-					wait += rand.N(r.Jitter)
+					wait += rand.N(r.Jitter) //nolint:gosec // G404: jitter for a wait, not a secret
 				}
 				if !sleep(ctx, wait) {
 					return results, ctx.Err()

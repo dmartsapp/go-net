@@ -31,7 +31,7 @@ func main() {
 			if m.Type != syscall.RTM_NEWLINK || len(m.Data) < syscall.SizeofIfInfomsg {
 				continue
 			}
-			index := int32(netlink.Uint32(m.Data[4:8]))
+			index := int32(netlink.Uint32(m.Data[4:8])) //nolint:gosec // G115: ifi_index is a C int, read back as one
 			attrs := netlink.ParseAttrs(m.Data[syscall.SizeofIfInfomsg:])
 			name, mtu := "", uint32(0)
 			for _, a := range attrs {

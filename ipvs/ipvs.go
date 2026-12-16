@@ -88,7 +88,8 @@ type Service struct {
 
 	// Persistence sends a client's connections to the same destination while
 	// they come less than this far apart: whole seconds, rounded down, so
-	// anything under a second is 0, which turns it off.
+	// anything under a second (or negative) is 0, which turns it off; more
+	// than 4294967295 seconds is taken as that.
 	Persistence time.Duration
 }
 

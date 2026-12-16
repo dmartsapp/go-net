@@ -32,11 +32,11 @@ func parseWinTable(b []byte, names map[int]string) ([]Neighbour, error) {
 		return nil, fmt.Errorf("neigh: the neighbour table is %d bytes, shorter than its header", len(b))
 	}
 	count := uint64(binary.LittleEndian.Uint32(b))
-	if count*winRow > uint64(len(b)-winHeader) {
+	if count*winRow > uint64(len(b)-winHeader) { //nolint:gosec // G115: not negative: len(b) is at least winHeader
 		return nil, fmt.Errorf("neigh: the neighbour table says it has %d rows, but holds %d bytes", count, len(b)-winHeader)
 	}
 	var out []Neighbour
-	for i := range int(count) {
+	for i := range int(count) { //nolint:gosec // G115: count rows fit in len(b), checked above
 		r := b[winHeader+i*winRow : winHeader+(i+1)*winRow]
 		addr, ok := winSockaddr(binary.LittleEndian.Uint16(r[0:2]), [24]byte(r[4:28]))
 		if !ok {

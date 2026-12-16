@@ -18,7 +18,7 @@ type site struct {
 }
 
 func (s *site) write(out string) error {
-	if err := os.MkdirAll(filepath.Join(out, "assets"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(out, "assets"), 0o755); err != nil { //nolint:gosec // G301: a public web site: everyone reads it
 		return err
 	}
 	err := fs.WalkDir(assets, "assets", func(p string, d fs.DirEntry, err error) error {
@@ -29,7 +29,7 @@ func (s *site) write(out string) error {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(filepath.Join(out, p), b, 0o644)
+		return os.WriteFile(filepath.Join(out, p), b, 0o644) //nolint:gosec // G306: a public web site: everyone reads it
 	})
 	if err != nil {
 		return err
@@ -45,10 +45,10 @@ func (s *site) write(out string) error {
 	files["search.json"] = string(idx)
 	for name, body := range files {
 		p := filepath.Join(out, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // G301: a public web site: everyone reads it
 			return err
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil { //nolint:gosec // G306: a public web site: everyone reads it
 			return err
 		}
 	}

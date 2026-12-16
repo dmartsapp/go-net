@@ -126,7 +126,7 @@ func SetPeerAsRoot(name string, public Key, opts ...PeerOption) error {
 		sp.endpoint = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
 		if ua.Zone != "" {
 			if ifc, err := net.InterfaceByName(ua.Zone); err == nil {
-				sp.scope = uint32(ifc.Index)
+				sp.scope = uint32(ifc.Index) //nolint:gosec // G115: an index the kernel gave: 1 to MaxInt32
 			} else if n, err := strconv.ParseUint(ua.Zone, 10, 32); err == nil {
 				sp.scope = uint32(n)
 			}

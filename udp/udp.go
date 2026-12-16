@@ -421,7 +421,7 @@ func distinct(dsts []netip.AddrPort) ([]netip.AddrPort, error) {
 func (p *Prober) wait(interval time.Duration) time.Duration {
 	d := max(interval, 0)
 	if p.Jitter > 0 {
-		d += rand.N(p.Jitter)
+		d += rand.N(p.Jitter) //nolint:gosec // G404: jitter for a wait, not a secret
 	}
 	return d
 }

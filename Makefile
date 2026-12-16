@@ -54,8 +54,10 @@ examples-ca:
 docs:
 	cd docsite && go run . -root .. -out ../_site -strict
 
+# golangci-lint, gosec included (.golangci.yml), as CI runs it: a file built
+# for one system only is linted only when GOOS is that system.
 lint:
-	$(call each,golangci-lint run ./...)
+	$(call each,for os in linux darwin windows; do GOOS=$$os golangci-lint run ./... || exit 1; done)
 
 vulncheck:
 	$(call each,govulncheck ./...)

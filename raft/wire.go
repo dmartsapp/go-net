@@ -53,7 +53,7 @@ func writeFrame(w io.Writer, v any) error {
 	if len(b) > maxFrame {
 		return ErrTooLarge
 	}
-	buf := binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(b)), uint32(len(b)))
+	buf := binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(b)), uint32(len(b))) //nolint:gosec // G115: at most maxFrame, checked above
 	_, err = w.Write(append(buf, b...))
 	return err
 }

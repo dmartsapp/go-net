@@ -90,3 +90,12 @@ func TestRootAddReplaceDelete(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricOutOfRangeFailsBeforeAnythingIsSent(t *testing.T) {
+	for _, m := range []int{-1, 1 << 32} {
+		r := Route{Prefix: netip.MustParsePrefix("192.0.2.0/24"), Gateway: netip.MustParseAddr("198.51.100.1"), Metric: m, HasMetric: true}
+		if _, err := rtmsg(r); err == nil {
+			t.Errorf("metric %d was sent", m)
+		}
+	}
+}

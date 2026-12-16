@@ -166,3 +166,13 @@ func TestShortLeaseRefused(t *testing.T) {
 		t.Error("a lease under a second")
 	}
 }
+
+func TestLongLeaseRefused(t *testing.T) {
+	long := (maxLease + 1) * time.Second
+	if err := PutAsRoot(netip.MustParsePrefix("198.18.0.1/32"), long); !errors.Is(err, errLongLease) {
+		t.Errorf("a lease of 4294967295 seconds: %v", err)
+	}
+	if _, err := PutAllAsRoot([]netip.Prefix{netip.MustParsePrefix("198.18.0.1/32")}, long); !errors.Is(err, errLongLease) {
+		t.Errorf("many: a lease of 4294967295 seconds: %v", err)
+	}
+}

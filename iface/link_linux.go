@@ -5,6 +5,7 @@ package iface
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"syscall"
@@ -25,7 +26,7 @@ const (
 
 func ifinfomsg(index int, flags, change uint32) []byte {
 	b := make([]byte, syscall.SizeofIfInfomsg)
-	netlink.Native.PutUint32(b[4:8], uint32(int32(index)))
+	netlink.Native.PutUint32(b[4:8], uint32(int32(index))) //nolint:gosec // G115: the kernel's indices are int32, and add refuses any other
 	netlink.Native.PutUint32(b[8:12], flags)
 	netlink.Native.PutUint32(b[12:16], change)
 	return b
@@ -41,7 +42,7 @@ func options(opts []Option) create {
 	return c
 }
 
-var errIndex = errors.New("iface: an interface index is positive (or left out: the next free one)")
+var errIndex = errors.New("iface: an interface index is 1 to 2147483647 (or left out: the next free one)")
 
 // createFlags are the interface flags c asks for, and the ones it sets.
 func createFlags(c create) (flags, change uint32) {
@@ -57,7 +58,7 @@ func createFlags(c create) (flags, change uint32) {
 
 // add creates the interface and returns it as the kernel made it.
 func add(name string, c create, info []byte) (Link, error) {
-	if c.index < 0 || c.peerIndex < 0 {
+	if c.index < 0 || c.peerIndex < 0 || int64(c.index) > math.MaxInt32 || int64(c.peerIndex) > math.MaxInt32 {
 		return Link{}, errIndex
 	}
 	flags, change := createFlags(c)
@@ -190,13 +191,17 @@ func set(name string, attrs []byte) error {
 // SetMTUAsRoot sets the interface's MTU in bytes: the largest packet it sends,
 // IP header included (1500 on Ethernet). The range depends on the interface's
 // kind: a NIC's driver sets one, veth starts at 68, and a dummy takes any
-// value; one outside it fails with syscall.EINVAL. Below 1280 the kernel turns
-// IPv6 off on the interface. An interface that does not exist fails before
+// value; one outside it fails with syscall.EINVAL - and one below 0 or above
+// 2147483647 does before anything is sent. Below 1280 the kernel turns IPv6
+// off on the interface. An interface that does not exist fails before
 // anything is sent, with an error that wraps net.InterfaceByName's. It needs
 // root (CAP_NET_ADMIN); without it the error is syscall.EPERM.
 func SetMTUAsRoot(name string, mtu int) error {
+	if mtu < 0 || int64(mtu) > math.MaxInt32 {
+		return fmt.Errorf("iface: MTU %d: %w", mtu, syscall.EINVAL)
+	}
 	v := make([]byte, 4)
-	netlink.Native.PutUint32(v, uint32(mtu))
+	netlink.Native.PutUint32(v, uint32(mtu)) //nolint:gosec // G115: 0 to MaxInt32, checked above
 	return set(name, netlink.AppendAttr(nil, syscall.IFLA_MTU, v))
 }
 
@@ -279,7 +284,7 @@ func parse(m netlink.Message) (Link, bool) {
 		return Link{}, false
 	}
 	d := m.Data
-	l := Link{Index: int(int32(netlink.Native.Uint32(d[4:8])))}
+	l := Link{Index: int(int32(netlink.Native.Uint32(d[4:8])))} //nolint:gosec // G115: ifi_index is a C int, read back as one
 	raw := netlink.Native.Uint32(d[8:12])
 	for _, f := range []struct {
 		sys uint32
