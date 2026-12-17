@@ -6,8 +6,12 @@ MODULES := netlink ping dns telnet udp web speed iface addr route neigh ipvs wg 
 # The modules with tests that need root (TestRoot*): Linux only.
 ROOT_MODULES := addr iface route neigh ipvs wg
 export GOWORK := off
+# apidiff, for make api-check: the version CI installs (make install-apidiff).
+# golang.org/x/exp has no tags, so this is the commit of 2026-11-28.
+APIDIFF_VERSION := v0.0.0-20261128033645-f63ec7c7eed0
+APIDIFF ?= apidiff
 
-.PHONY: build vet test test-race test-root examples-linux examples-wg examples-raft examples-ca docs lint vulncheck vulncheck-daily test-scripts check tidy
+.PHONY: build vet test test-race test-root examples-linux examples-wg examples-raft examples-ca docs lint vulncheck vulncheck-daily api-check install-apidiff test-scripts check tidy
 
 define each
 	set -e; for m in $(MODULES); do echo "== $$m"; (cd $$m && $(1)); done
@@ -67,12 +71,22 @@ vulncheck:
 vulncheck-daily:
 	SLACK_WEBHOOK_URL= DRY_RUN=1 python3 -B .github/scripts/vulncheck-daily.py
 
+# Each tagged module's exported API here against its latest tag, as built for
+# Linux, macOS and Windows: what changed, and the next version that fits. A
+# change that breaks programs using a module released at v1 or later fails.
+api-check:
+	APIDIFF=$(APIDIFF) python3 -B .github/scripts/api-check.py
+
+install-apidiff:
+	GOFLAGS= go install golang.org/x/exp/cmd/apidiff@$(APIDIFF_VERSION)
+
 # The tests of the workflows' scripts.
 test-scripts:
 	python3 -B .github/scripts/test_vulncheck_daily.py
+	APIDIFF=$(APIDIFF) python3 -B .github/scripts/test_api_check.py
 
 # Everything CI runs, in one place for local use before pushing.
-check: build vet test-race lint test-scripts
+check: build vet test-race lint test-scripts api-check
 
 tidy:
 	$(call each,go mod tidy)

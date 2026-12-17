@@ -52,6 +52,35 @@ jobs:
           work-dir: ${{ matrix.module }}
           go-version-file: ${{ matrix.module }}/go.mod
 
+  # Each tagged module's exported API against its latest tag, on Linux, macOS
+  # and Windows (.github/scripts/api-check.py): the summary page says what
+  # changed and the next version that fits; breaking a module released at v1
+  # or later fails the job. With the tests of the workflows' scripts.
+  api-check:
+    name: API since each module's latest tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the tags
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: ping/go.mod
+          check-latest: true
+
+      - name: Install apidiff (the version in the Makefile)
+        run: |
+          make install-apidiff
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: The workflows' scripts' tests
+        run: make test-scripts
+
+      - name: Compare each module's API with its latest tag
+        run: make api-check
+
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
