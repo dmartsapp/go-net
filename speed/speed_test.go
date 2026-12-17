@@ -14,18 +14,46 @@ import (
 	"time"
 )
 
+// listenTCPAndUDP listens on a loopback TCP port whose number is free for UDP
+// too: a UDP test binds the server's own port, and Windows keeps ranges of
+// ports from UDP that TCP may still be given (access forbidden, WSAEACCES).
+func listenTCPAndUDP(t *testing.T) net.Listener {
+	t.Helper()
+	for try := 1; ; try++ {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: ln.Addr().(*net.TCPAddr).Port})
+		if err == nil {
+			_ = u.Close()
+			return ln
+		}
+		_ = ln.Close()
+		if try == 20 {
+			t.Fatalf("no loopback port free for both TCP and UDP in %d tries: %v", try, err)
+		}
+	}
+}
+
 // server starts a Server on a loopback port and returns its address and the
-// reports it made; it stops when the test ends.
+// reports it made; it stops when the test ends. An OnTest of the Server's own
+// is called before the report is kept.
 func server(t *testing.T, s *Server) (netip.AddrPort, func() []Report) {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln := listenTCPAndUDP(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	var mu sync.Mutex
 	var reports []Report
-	s.OnTest = func(r Report) { mu.Lock(); reports = append(reports, r); mu.Unlock() }
+	own := s.OnTest
+	s.OnTest = func(r Report) {
+		if own != nil {
+			own(r)
+		}
+		mu.Lock()
+		reports = append(reports, r)
+		mu.Unlock()
+	}
 	done := make(chan error, 1)
 	go func() { done <- s.Serve(ctx, ln) }()
 	t.Cleanup(func() {
@@ -290,6 +318,29 @@ func TestOneTestAtATime(t *testing.T) {
 	}
 	if _, err := (&Client{Duration: 200 * time.Millisecond, Interval: 100 * time.Millisecond}).Run(context.Background(), addr); err != nil {
 		t.Errorf("a test after it: %v", err)
+	}
+}
+
+// A client starts its next test the moment it has the last one's results,
+// while the server may still be closing that test's sockets and reporting it.
+// The next test is not refused for it: the server lets go of a test before
+// OnTest (slow here on purpose) and waits, a little, for a test past its end.
+func TestBackToBackTests(t *testing.T) {
+	addr, reports := server(t, &Server{OnTest: func(Report) { time.Sleep(300 * time.Millisecond) }})
+	for i := 0; i < 6; i++ {
+		c := &Client{Duration: 200 * time.Millisecond, Interval: 100 * time.Millisecond}
+		if i%2 == 1 {
+			c.UDP, c.Bitrate = true, 1_000_000
+		}
+		if _, err := c.Run(context.Background(), addr); err != nil {
+			t.Fatalf("test %d, right after the one before: %v", i+1, err)
+		}
+	}
+	time.Sleep(400 * time.Millisecond) // the last OnTest
+	for _, r := range reports() {
+		if r.Err != nil {
+			t.Errorf("report: %v", r.Err)
+		}
 	}
 }
 

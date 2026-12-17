@@ -13,11 +13,23 @@ import (
 )
 
 // loopbackServer starts a Server on a free loopback port, as the far
-// machine would, and returns its address.
+// machine would, and returns its address. The port is free for UDP too: a
+// UDP test binds the server's own port, and Windows keeps ranges of ports
+// from UDP that TCP may still be given.
 func loopbackServer(ctx context.Context, s *speed.Server) netip.AddrPort {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		log.Fatal(err)
+	var ln net.Listener
+	for ln == nil {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			log.Fatal(err)
+		}
+		u, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: l.Addr().(*net.TCPAddr).Port})
+		if err != nil {
+			_ = l.Close() // taken for UDP: try another
+			continue
+		}
+		_ = u.Close()
+		ln = l
 	}
 	go func() {
 		if err := s.Serve(ctx, ln); err != nil {

@@ -16,7 +16,11 @@ import (
 // Server answers speed tests. Its zero value is ready to use, with the
 // limits [DefaultMaxDuration], [DefaultMaxStreams] and [DefaultMaxBitrate].
 // It runs one test at a time and refuses a client that asks while one runs,
-// or asks for more than its limits allow; a refusal tells the client why.
+// or asks for more than its limits allow; a refusal tells the client why. A
+// client that asks once a test is past its planned end - the results being
+// exchanged, the sockets closed - waits for it, up to 2 seconds, instead of
+// being refused: a client may start its next test the moment it has the
+// last one's results.
 //
 // It only ever sends to the client of the test it is running: over the TCP
 // connections that client opened, or for UDP to the ports its "open"
@@ -94,7 +98,13 @@ type running struct {
 	dir    Direction
 	data   chan dataConn
 	seen   map[[2]int]bool
+	ends   atomic.Int64  // its planned end, in Unix nanoseconds, once it is measuring; 0 before
+	done   chan struct{} // closed once the server has let go of it
 }
+
+// finishWait is how long a test that arrives while another is past its
+// planned end waits for that one to let go, before it is refused.
+const finishWait = 2 * time.Second
 
 // wants is whether the test has this direction and stream.
 func (r *running) wants(d Direction, stream int) bool {
@@ -185,18 +195,41 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		}
 		dir, _ := st.direction()
 		run := &running{tok: newToken(), client: rep.Client.Addr(), s: st, dir: dir,
-			data: make(chan dataConn, 2*st.Streams), seen: map[[2]int]bool{}}
+			data: make(chan dataConn, 2*st.Streams), seen: map[[2]int]bool{}, done: make(chan struct{})}
 		mu.Lock()
-		if current != nil {
+		for waited := false; current != nil; waited = true {
+			// A test past its planned end is only exchanging results and closing
+			// its sockets: wait for it, a little, once. Any other is refused.
+			end, letGo := current.ends.Load(), current.done
+			if waited || end == 0 || time.Now().UnixNano() < end {
+				mu.Unlock()
+				refuse(ctl, "another test is running: try again when it ends")
+				return
+			}
 			mu.Unlock()
-			refuse(ctl, "another test is running: try again when it ends")
-			return
+			wait := time.NewTimer(finishWait)
+			select {
+			case <-letGo:
+			case <-wait.C:
+			case <-ctx.Done():
+			}
+			wait.Stop()
+			mu.Lock()
 		}
 		current = run
 		mu.Unlock()
-		defer func() { mu.Lock(); current = nil; mu.Unlock() }()
+		// Let go of the test once it has run - its sockets closed by then - and
+		// before OnTest, which takes as long as the caller's code takes.
+		letGo := sync.OnceFunc(func() {
+			mu.Lock()
+			current = nil
+			mu.Unlock()
+			close(run.done)
+		})
+		defer letGo()
 
 		res, err := s.run(ctx, ctl, run, tcpAddr)
+		letGo()
 		rep.Result, rep.Err = res, err
 		if s.OnTest != nil {
 			s.OnTest(rep)
@@ -353,6 +386,7 @@ func (s *Server) run(ctx context.Context, ctl *control, run *running, tcpAddr *n
 		}
 	}
 	start := time.Now()
+	run.ends.Store(start.Add(run.s.duration()).UnixNano())
 	if err := ctl.send(message{Ready: true}); err != nil {
 		return nil, err
 	}
