@@ -180,6 +180,10 @@ CI compares each module's exported API with its latest tag on every push (`make 
 - **v0.2.0** (all modules): `FromEnd` on `telnet`, `udp` and `web` runs, with one attempt at a time and the interval timed from the end of the previous one. A negative `ping` `Interval` floods as `ping -f`: each round once the last is answered, at most `FloodInterval` later. The ping loop reads replies before sending, so a burst to a fast host loses nothing. Go 1.27.5 and `golang.org/x/net` v0.64.0, for the Go 1.27.4 standard library's security fixes. This is the version shint v4.5.0 is built on.
 - **v0.1.0** (all modules): the first release of the modules.
 
+## Help wanted
+
+go-net builds for AIX, Solaris, illumos, the BSDs and Android with every change, but runs its tests only on Linux, macOS and Windows. Some of it needs hardware the project does not have: Fibre Channel HBAs and SAN storage, SAS with two paths and NVMe over fabrics for [multipath](multipath), and NICs and a switch with LACP for the bonds coming to [iface](iface) ([#3](https://github.com/dmartsapp/go-net/issues/3)). You can help without writing code: lend access to a machine (an ordinary user account is enough for everything but the `AsRoot` functions), lend or give hardware, or fund it with [GitHub Sponsors](https://github.com/sponsors/dmartsapp) or [PayPal](https://www.paypal.com/paypalme/farhanssiddique); the money goes to test hardware and machine time. The wiki of [shint](https://github.com/dmartsapp/shint), which is built on go-net, has the details for both: [Help wanted](https://github.com/dmartsapp/shint/wiki/Help-wanted). Write to farhansabbir@dmarts.app, and never post access details in an issue.
+
 ## Coming from go-ping
 
 This repository was **go-ping**. go-ping v2 is still at `github.com/dmartsapp/go-ping/v2` (tags `v2.0.x`) and keeps working through GitHub's redirect. Its successor is the [ping](ping) module; [ping/README.md](ping/README.md) maps the v2 API to the new one.

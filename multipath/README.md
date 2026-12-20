@@ -88,6 +88,7 @@ for _, p := range multipath.Grown(before, after) {
 
   So a device on one path now may have lost others. The remote ports say which the kernel still remembers.
 - **Not readable without root, so not read:** iSCSI CHAP settings, and anything that would mean sending a command to a device.
+- **Not yet run on real SAN hardware.** It is tested on copies of `/sys` - made-up ones for Fibre Channel, SAS and NVMe over fabrics, and a real one from a virtual machine. If you have an HBA, SAS with two paths or NVMe over RDMA or FC and can lend access, or a copy of `/sys` from `capture.sh` (looked through first), see [Help wanted](https://github.com/dmartsapp/shint/wiki/Help-wanted).
 - **Linux only.** On other systems `List` returns an error that wraps `errors.ErrUnsupported`, unless `Root` points it at a copy of a Linux machine's `/sys`.
 
 ## Copies of /sys
