@@ -36,6 +36,12 @@ Each directory is a **Go module of its own**, so import only the one you need. E
 | [wg](wg) | `github.com/dmartsapp/go-net/wg` | WireGuard keys: make them, read them, the public key from the private | WireGuard tunnels: a device with its key, port and addresses; peers with an endpoint, allowed networks (routed through the device), keepalive, preshared key; each peer's last handshake and bytes | [netlink](netlink), [iface](iface), [addr](addr), [route](route) |
 | [netlink](netlink) | `github.com/dmartsapp/go-net/netlink` | the netlink client under the modules above: requests, attributes, generic netlink, pipelining | (as each request needs) | the standard library only |
 
+### Storage (any user, Linux)
+
+| Module | Import path | What it does | Depends on |
+|---|---|---|---|
+| [multipath](multipath) | `github.com/dmartsapp/go-net/multipath` | the paths to SAN storage over Fibre Channel, iSCSI, SAS and NVMe over fabrics: the ports on both ends (WWPNs, IQNs, NQNs), the devices each path reaches - disks, tape drives, changers - and which are the same device on several paths, paths down or in standby, devices with one path or one point of failure, error counters and which grew; read from sysfs, nothing sent | the standard library only |
+
 ### Clusters (any user, every system)
 
 | Module | Import path | What it does | Depends on |
@@ -140,6 +146,7 @@ go run ./route table
 go run ./route match 1.1.1.1
 go run ./neigh table
 go run ./neigh resolve 192.168.1.1
+go run ./multipath local                                  # the paths to SAN storage, and this machine's own devices
 go run ./raft demo                                         # three members in one process, and a failover
 go run ./ca demo                                           # a root, an intermediate, certificates, mutual TLS, a revocation
 go run ./ca issue -ca pki/issuing -out pki/certs api.test 10.0.0.5

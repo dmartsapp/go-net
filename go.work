@@ -11,6 +11,7 @@ use (
 	./examples
 	./iface
 	./ipvs
+	./multipath
 	./neigh
 	./netlink
 	./ping

@@ -1,0 +1,42 @@
+# A real capture (capture.sh, run as a normal user on a Debian 13 Proxmox VM,
+# kernel 6.12, 2026-12-19), its address list left out: a virtio-scsi disk
+# whose only designator is QEMU's vendor-specific "drive-scsi0", so the
+# kernel's wwid is empty; an ATA DVD drive with no disc. Both attached to
+# the machine itself, both with error counts from the kernel's own probing.
+l class/scsi_device/0:0:0:0 devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/scsi_device/0:0:0:0
+l devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/scsi_device/0:0:0:0/device devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0
+f devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/type 0
+f devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/state running
+f devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/wwid 
+f devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/access_state 
+f devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/preferred_path 
+f devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/ioerr_cnt 0x7
+f devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/iotmo_cnt 0x0
+f devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/vendor QEMU    
+f devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/model QEMU HARDDISK   
+f devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/rev 2.5+
+x devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/vpd_pg83 0083000f0200000b64726976652d7363736930
+d devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/block/sda
+f devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/block/sda/size 104857600
+d devices/pci0000:00/0000:00:05.0/0000:01:01.0/virtio2/host0/target0:0:0/0:0:0:0/scsi_generic/sg0
+l class/scsi_device/2:0:0:0 devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/scsi_device/2:0:0:0
+l devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/scsi_device/2:0:0:0/device devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0
+f devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/type 5
+f devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/state running
+f devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/wwid 
+f devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/access_state 
+f devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/preferred_path 
+f devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/ioerr_cnt 0x3
+f devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/iotmo_cnt 0x6
+f devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/vendor QEMU    
+f devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/model QEMU DVD-ROM    
+f devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/rev 2.5+
+d devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/block/sr0
+f devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/block/sr0/size 1544192
+d devices/pci0000:00/0000:00:01.1/ata2/host2/target2:0:0/2:0:0:0/scsi_generic/sg1
+l class/net/ens18 devices/pci0000:00/0000:00:12.0/virtio1/net/ens18
+l devices/pci0000:00/0000:00:12.0/virtio1/net/ens18/device devices/pci0000:00/0000:00:12.0/virtio1
+l class/net/ens19 devices/pci0000:00/0000:00:13.0/virtio3/net/ens19
+l devices/pci0000:00/0000:00:13.0/virtio3/net/ens19/device devices/pci0000:00/0000:00:13.0/virtio3
+l class/net/ens20 devices/pci0000:00/0000:00:14.0/virtio4/net/ens20
+l devices/pci0000:00/0000:00:14.0/virtio4/net/ens20/device devices/pci0000:00/0000:00:14.0/virtio4

@@ -1,0 +1,49 @@
+# SAS: a dual-ported SAS disk in a JBOD, one port to each of two HBAs
+# (0000:02:00.0 and 0000:03:00.0): one device on two paths. A single-ported
+# disk behind the first HBA only.
+
+= H2 devices/pci0000:00/0000:00:01.0/0000:02:00.0/host2
+= H3 devices/pci0000:00/0000:00:02.0/0000:03:00.0/host3
+
+l class/sas_host/host2 ${H2}/sas_host/host2
+l ${H2}/sas_host/host2/device ${H2}
+l class/sas_phy/phy-2:0 ${H2}/phy-2:0/sas_phy/phy-2:0
+f ${H2}/phy-2:0/sas_phy/phy-2:0/sas_address 0x500605b0000272b0
+l class/sas_host/host3 ${H3}/sas_host/host3
+l ${H3}/sas_host/host3/device ${H3}
+l class/sas_phy/phy-3:0 ${H3}/phy-3:0/sas_phy/phy-3:0
+f ${H3}/phy-3:0/sas_phy/phy-3:0/sas_address 0x500605b0000272c0
+
+= E2 ${H2}/port-2:0/end_device-2:0
+l class/sas_device/end_device-2:0 ${E2}/sas_device/end_device-2:0
+f ${E2}/sas_device/end_device-2:0/sas_address 0x5000c50012345679
+= E21 ${H2}/port-2:1/end_device-2:1
+l class/sas_device/end_device-2:1 ${E21}/sas_device/end_device-2:1
+f ${E21}/sas_device/end_device-2:1/sas_address 0x5000c500abcdef01
+= E3 ${H3}/port-3:0/end_device-3:0
+l class/sas_device/end_device-3:0 ${E3}/sas_device/end_device-3:0
+f ${E3}/sas_device/end_device-3:0/sas_address 0x5000c5001234567a
+
+= D ${E2}/target2:0:0/2:0:0:0
+l class/scsi_device/2:0:0:0 ${D}/scsi_device/2:0:0:0
+l ${D}/scsi_device/2:0:0:0/device ${D}
+f ${D}/type 0
+f ${D}/state running
+f ${D}/wwid naa.5000c50012345678
+d ${D}/block/sdb
+
+= D ${E3}/target3:0:0/3:0:0:0
+l class/scsi_device/3:0:0:0 ${D}/scsi_device/3:0:0:0
+l ${D}/scsi_device/3:0:0:0/device ${D}
+f ${D}/type 0
+f ${D}/state running
+f ${D}/wwid naa.5000c50012345678
+d ${D}/block/sdc
+
+= D ${E21}/target2:0:1/2:0:1:0
+l class/scsi_device/2:0:1:0 ${D}/scsi_device/2:0:1:0
+l ${D}/scsi_device/2:0:1:0/device ${D}
+f ${D}/type 0
+f ${D}/state running
+f ${D}/wwid naa.5000c500abcdef00
+d ${D}/block/sdd

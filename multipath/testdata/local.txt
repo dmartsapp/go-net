@@ -1,0 +1,71 @@
+# scsi_debug, as the lab loads it (add_host=2): two SCSI hosts of its own,
+# attached to nothing - Transport Local, shown only with IncludeLocal.
+#   LUN 0: the same identifier on both hosts (vpd_use_hostno=0): one device
+#   LUN 1: no identifier, the same vendor, model and serial: matched by serial
+#   LUN 2: nothing to match by: two devices, each with no identifier
+#   LUN 3: no wwid attribute (an older kernel), page 0x83 has a NAA designator
+
+= A devices/pseudo_0/adapter0/host5/target5:0:0
+= B devices/pseudo_0/adapter1/host6/target6:0:0
+
+= D ${A}/5:0:0:0
+l class/scsi_device/5:0:0:0 ${D}/scsi_device/5:0:0:0
+l ${D}/scsi_device/5:0:0:0/device ${D}
+f ${D}/type 0
+f ${D}/state running
+f ${D}/wwid naa.5333333000000000
+d ${D}/block/sdb
+= D ${B}/6:0:0:0
+l class/scsi_device/6:0:0:0 ${D}/scsi_device/6:0:0:0
+l ${D}/scsi_device/6:0:0:0/device ${D}
+f ${D}/type 0
+f ${D}/state running
+f ${D}/wwid naa.5333333000000000
+d ${D}/block/sdf
+
+= D ${A}/5:0:0:1
+l class/scsi_device/5:0:0:1 ${D}/scsi_device/5:0:0:1
+l ${D}/scsi_device/5:0:0:1/device ${D}
+f ${D}/type 0
+f ${D}/state running
+f ${D}/vendor Linux
+f ${D}/model scsi_debug
+x ${D}/vpd_pg80 00800006 534431323334
+d ${D}/block/sdc
+= D ${B}/6:0:0:1
+l class/scsi_device/6:0:0:1 ${D}/scsi_device/6:0:0:1
+l ${D}/scsi_device/6:0:0:1/device ${D}
+f ${D}/type 0
+f ${D}/state running
+f ${D}/vendor Linux
+f ${D}/model scsi_debug
+x ${D}/vpd_pg80 00800006 534431323334
+d ${D}/block/sdg
+
+= D ${A}/5:0:0:2
+l class/scsi_device/5:0:0:2 ${D}/scsi_device/5:0:0:2
+l ${D}/scsi_device/5:0:0:2/device ${D}
+f ${D}/type 0
+f ${D}/state running
+d ${D}/block/sdd
+= D ${B}/6:0:0:2
+l class/scsi_device/6:0:0:2 ${D}/scsi_device/6:0:0:2
+l ${D}/scsi_device/6:0:0:2/device ${D}
+f ${D}/type 0
+f ${D}/state running
+d ${D}/block/sdh
+
+= D ${A}/5:0:0:3
+l class/scsi_device/5:0:0:3 ${D}/scsi_device/5:0:0:3
+l ${D}/scsi_device/5:0:0:3/device ${D}
+f ${D}/type 0
+f ${D}/state running
+x ${D}/vpd_pg83 00830020 01130008 2000000000000999 01030010 6001405f00000000000000000000abcd
+d ${D}/block/sde
+= D ${B}/6:0:0:3
+l class/scsi_device/6:0:0:3 ${D}/scsi_device/6:0:0:3
+l ${D}/scsi_device/6:0:0:3/device ${D}
+f ${D}/type 0
+f ${D}/state running
+x ${D}/vpd_pg83 00830020 01130008 2000000000000999 01030010 6001405f00000000000000000000abcd
+d ${D}/block/sdi

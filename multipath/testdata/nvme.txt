@@ -1,0 +1,49 @@
+# NVMe over TCP with NVMe's own multipathing: one subsystem, two
+# controllers (one per path), one namespace seen through both (nvme1c1n1,
+# nvme1c2n1), which the system calls nvme1n1. And a PCIe NVMe drive in the
+# machine itself (nvme0).
+
+l class/net/ens19 devices/pci0000:00/0000:00:12.0/virtio3/net/ens19
+l devices/pci0000:00/0000:00:12.0/virtio3/net/ens19/device devices/pci0000:00/0000:00:12.0/virtio3
+l class/net/ens20 devices/pci0000:00/0000:00:13.0/virtio4/net/ens20
+l devices/pci0000:00/0000:00:13.0/virtio4/net/ens20/device devices/pci0000:00/0000:00:13.0/virtio4
+f go-net-capture/ifaddrs ens19 10.10.1.110/24\nens20 10.10.2.110/24
+
+= HOSTNQN nqn.2014-08.org.nvmexpress:uuid:5a7e1a3b-0000-4000-8000-000000000001
+= SUB nqn.2026-12.app.dmarts:sanlab
+
+= C devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0
+l class/nvme/nvme0 ${C}
+f ${C}/transport pcie
+f ${C}/state live
+f ${C}/address 0000:3d:00.0
+f ${C}/subsysnqn nqn.2021-09.com.example:local
+d ${C}/nvme0n1
+f ${C}/nvme0n1/wwid eui.0000000000000001
+f ${C}/nvme0n1/nsid 1
+
+= C devices/virtual/nvme-fabrics/ctl/nvme1
+l class/nvme/nvme1 ${C}
+f ${C}/transport tcp
+f ${C}/state live
+f ${C}/address traddr=10.10.1.10,trsvcid=4420,src_addr=10.10.1.110
+f ${C}/subsysnqn ${SUB}
+f ${C}/hostnqn ${HOSTNQN}
+f ${C}/model Linux
+f ${C}/serial 4e0a1b2c3d4e5f60
+f ${C}/firmware_rev 6.12.0
+f ${C}/nvme1c1n1/ana_state optimized
+f ${C}/nvme1c1n1/size 4194304
+
+= C devices/virtual/nvme-fabrics/ctl/nvme2
+l class/nvme/nvme2 ${C}
+f ${C}/transport tcp
+f ${C}/state live
+f ${C}/address traddr=10.10.2.10,trsvcid=4420,src_addr=10.10.2.110
+f ${C}/subsysnqn ${SUB}
+f ${C}/hostnqn ${HOSTNQN}
+f ${C}/nvme1c2n1/ana_state non-optimized
+
+l block/nvme1n1 devices/virtual/nvme-subsystem/nvme-subsys1/nvme1n1
+f devices/virtual/nvme-subsystem/nvme-subsys1/nvme1n1/wwid eui.0025385a91b0beef
+f devices/virtual/nvme-subsystem/nvme-subsys1/nvme1n1/nsid 1

@@ -42,6 +42,7 @@ var groups = []struct {
 }{
 	{"Checks", []string{"ping", "telnet", "udp", "web", "dns", "speed"}},
 	{"The machine's network", []string{"iface", "addr", "route", "neigh", "ipvs", "wg", "netlink"}},
+	{"Storage", []string{"multipath"}},
 	{"Clusters", []string{"raft"}},
 	{"Certificates", []string{"ca"}},
 }

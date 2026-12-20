@@ -1,0 +1,172 @@
+# Fibre Channel: two single-port HBAs on two cards (0000:05:00.0 and
+# 0000:06:00.0), each on its own fabric (aa and bb).
+#   host3 -> rport-3:0-0  array port, Online: LUN 0 (sdb), LUN 1 (sdd, errors)
+#   host3 -> rport-3:0-1  array port, Not Present: no devices left
+#   host3 -> rport-3:0-2  tape drive port A, Online: the drive (st0), its changer (sg4)
+#   host4 -> rport-4:0-0  array port, Blocked: LUN 0 (sdc, blocked)
+#   host4 -> rport-4:0-1  tape drive port B, Online: the drive again (st1)
+# LUN 0's two disks are in the dm-multipath map "mpatha". An ATA disk (sda)
+# is attached to the machine itself.
+
+= H3 devices/pci0000:00/0000:00:03.0/0000:05:00.0/host3
+= H4 devices/pci0000:00/0000:00:1c.0/0000:06:00.0/host4
+
+l class/fc_host/host3 ${H3}/fc_host/host3
+l ${H3}/fc_host/host3/device ${H3}
+f ${H3}/fc_host/host3/port_name 0x21000024ff3a4b5c
+f ${H3}/fc_host/host3/node_name 0x20000024ff3a4b5c
+f ${H3}/fc_host/host3/port_state Online
+f ${H3}/fc_host/host3/speed 16 Gbit
+f ${H3}/fc_host/host3/fabric_name 0x100000051eaaaaaa
+f ${H3}/fc_host/host3/statistics/link_failure_count 0x2
+f ${H3}/fc_host/host3/statistics/loss_of_sync_count 0x0
+f ${H3}/fc_host/host3/statistics/loss_of_signal_count 0x0
+f ${H3}/fc_host/host3/statistics/prim_seq_protocol_err_count 0x0
+f ${H3}/fc_host/host3/statistics/invalid_tx_word_count 0x0
+f ${H3}/fc_host/host3/statistics/invalid_crc_count 0x0
+f ${H3}/fc_host/host3/statistics/error_frames 0x0
+f ${H3}/fc_host/host3/statistics/dumped_frames 0x0
+f ${H3}/fc_host/host3/statistics/cn_sig_warn 0xffffffffffffffff
+f ${H3}/fc_host/host3/statistics/cn_sig_alarm 0xffffffffffffffff
+f ${H3}/fc_host/host3/statistics/seconds_since_last_reset 0x15180
+
+l class/fc_host/host4 ${H4}/fc_host/host4
+l ${H4}/fc_host/host4/device ${H4}
+f ${H4}/fc_host/host4/port_name 0x21000024ff3a4b5d
+f ${H4}/fc_host/host4/node_name 0x20000024ff3a4b5d
+f ${H4}/fc_host/host4/port_state Online
+f ${H4}/fc_host/host4/speed 16 Gbit
+f ${H4}/fc_host/host4/fabric_name 0x100000051ebbbbbb
+f ${H4}/fc_host/host4/statistics/link_failure_count 0x0
+
+# The remote ports.
+= R30 ${H3}/rport-3:0-0
+l class/fc_remote_ports/rport-3:0-0 ${R30}/fc_remote_ports/rport-3:0-0
+f ${R30}/fc_remote_ports/rport-3:0-0/port_name 0x500601603b2019a5
+f ${R30}/fc_remote_ports/rport-3:0-0/node_name 0x500601609b2019a5
+f ${R30}/fc_remote_ports/rport-3:0-0/port_id 0x010200
+f ${R30}/fc_remote_ports/rport-3:0-0/roles FCP Target
+f ${R30}/fc_remote_ports/rport-3:0-0/port_state Online
+
+= R31 ${H3}/rport-3:0-1
+l class/fc_remote_ports/rport-3:0-1 ${R31}/fc_remote_ports/rport-3:0-1
+f ${R31}/fc_remote_ports/rport-3:0-1/port_name 0x500601613b2019a5
+f ${R31}/fc_remote_ports/rport-3:0-1/node_name 0x500601609b2019a5
+f ${R31}/fc_remote_ports/rport-3:0-1/port_id 0x010300
+f ${R31}/fc_remote_ports/rport-3:0-1/roles FCP Target
+f ${R31}/fc_remote_ports/rport-3:0-1/port_state Not Present
+
+= R32 ${H3}/rport-3:0-2
+l class/fc_remote_ports/rport-3:0-2 ${R32}/fc_remote_ports/rport-3:0-2
+f ${R32}/fc_remote_ports/rport-3:0-2/port_name 0x500110a000112233
+f ${R32}/fc_remote_ports/rport-3:0-2/node_name 0x500110a000112230
+f ${R32}/fc_remote_ports/rport-3:0-2/port_id 0x010400
+f ${R32}/fc_remote_ports/rport-3:0-2/roles FCP Target
+f ${R32}/fc_remote_ports/rport-3:0-2/port_state Online
+
+= R40 ${H4}/rport-4:0-0
+l class/fc_remote_ports/rport-4:0-0 ${R40}/fc_remote_ports/rport-4:0-0
+f ${R40}/fc_remote_ports/rport-4:0-0/port_name 0x500601683b2019a5
+f ${R40}/fc_remote_ports/rport-4:0-0/node_name 0x500601609b2019a5
+f ${R40}/fc_remote_ports/rport-4:0-0/port_id 0x020200
+f ${R40}/fc_remote_ports/rport-4:0-0/roles FCP Target
+f ${R40}/fc_remote_ports/rport-4:0-0/port_state Blocked
+
+= R41 ${H4}/rport-4:0-1
+l class/fc_remote_ports/rport-4:0-1 ${R41}/fc_remote_ports/rport-4:0-1
+f ${R41}/fc_remote_ports/rport-4:0-1/port_name 0x500110a000112234
+f ${R41}/fc_remote_ports/rport-4:0-1/node_name 0x500110a000112230
+f ${R41}/fc_remote_ports/rport-4:0-1/port_id 0x020400
+f ${R41}/fc_remote_ports/rport-4:0-1/roles FCP Target
+f ${R41}/fc_remote_ports/rport-4:0-1/port_state Online
+
+# LUN 0 through host3: running, the preferred path.
+= D ${R30}/target3:0:0/3:0:0:0
+l class/scsi_device/3:0:0:0 ${D}/scsi_device/3:0:0:0
+l ${D}/scsi_device/3:0:0:0/device ${D}
+f ${D}/type 0
+f ${D}/state running
+f ${D}/wwid naa.600601601f2034000000000000000001
+f ${D}/access_state active/optimized
+f ${D}/preferred_path 1
+f ${D}/ioerr_cnt 0x0
+f ${D}/iotmo_cnt 0x0
+f ${D}/vendor DGC
+f ${D}/model VRAID
+f ${D}/rev 0533
+x ${D}/vpd_pg80 0080000a 41504d3030303031 2020
+f ${D}/block/sdb/size 2097152
+l ${D}/block/sdb/holders/dm-0 devices/virtual/block/dm-0
+
+# LUN 0 through host4: its remote port is Blocked.
+= D ${R40}/target4:0:0/4:0:0:0
+l class/scsi_device/4:0:0:0 ${D}/scsi_device/4:0:0:0
+l ${D}/scsi_device/4:0:0:0/device ${D}
+f ${D}/type 0
+f ${D}/state blocked
+f ${D}/wwid naa.600601601f2034000000000000000001
+f ${D}/access_state active/optimized
+f ${D}/preferred_path 0
+f ${D}/ioerr_cnt 0x0
+f ${D}/iotmo_cnt 0x0
+f ${D}/block/sdc/size 2097152
+l ${D}/block/sdc/holders/dm-0 devices/virtual/block/dm-0
+
+f devices/virtual/block/dm-0/dm/uuid mpath-3600601601f2034000000000000000001
+f devices/virtual/block/dm-0/dm/name mpatha
+
+# LUN 1: one path only, with errors.
+= D ${R30}/target3:0:0/3:0:0:1
+l class/scsi_device/3:0:0:1 ${D}/scsi_device/3:0:0:1
+l ${D}/scsi_device/3:0:0:1/device ${D}
+f ${D}/type 0
+f ${D}/state running
+f ${D}/wwid naa.600601601f2034000000000000000002
+f ${D}/access_state active/optimized
+f ${D}/ioerr_cnt 0x3
+f ${D}/iotmo_cnt 0x1
+f ${D}/block/sdd/size 4194304
+
+# The tape drive, through both of its ports.
+= D ${R32}/target3:0:2/3:0:2:0
+l class/scsi_device/3:0:2:0 ${D}/scsi_device/3:0:2:0
+l ${D}/scsi_device/3:0:2:0/device ${D}
+f ${D}/type 1
+f ${D}/state running
+f ${D}/wwid naa.500110a000112230
+f ${D}/ioerr_cnt 0x0
+f ${D}/iotmo_cnt 0x0
+d ${D}/scsi_tape/nst0
+d ${D}/scsi_tape/st0
+d ${D}/scsi_tape/st0a
+d ${D}/scsi_generic/sg3
+
+= D ${R41}/target4:0:1/4:0:1:0
+l class/scsi_device/4:0:1:0 ${D}/scsi_device/4:0:1:0
+l ${D}/scsi_device/4:0:1:0/device ${D}
+f ${D}/type 1
+f ${D}/state running
+f ${D}/wwid naa.500110a000112230
+f ${D}/ioerr_cnt 0x0
+f ${D}/iotmo_cnt 0x0
+d ${D}/scsi_tape/nst1
+d ${D}/scsi_tape/st1
+d ${D}/scsi_generic/sg6
+
+# The library's changer, through port A only.
+= D ${R32}/target3:0:2/3:0:2:1
+l class/scsi_device/3:0:2:1 ${D}/scsi_device/3:0:2:1
+l ${D}/scsi_device/3:0:2:1/device ${D}
+f ${D}/type 8
+f ${D}/state running
+f ${D}/wwid naa.500110a000112231
+d ${D}/scsi_generic/sg4
+
+# A disk attached to the machine itself.
+= D devices/pci0000:00/0000:00:01.1/ata1/host0/target0:0:0/0:0:0:0
+l class/scsi_device/0:0:0:0 ${D}/scsi_device/0:0:0:0
+l ${D}/scsi_device/0:0:0:0/device ${D}
+f ${D}/type 0
+f ${D}/state running
+f ${D}/wwid t10.ATA     QEMU HARDDISK                           QM00001
+f ${D}/block/sda/size 98566144
