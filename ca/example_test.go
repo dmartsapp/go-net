@@ -654,3 +654,184 @@ func ExampleValid() {
 	fmt.Println(c.Leaf.NotAfter.Sub(c.Leaf.NotBefore).Round(time.Hour) <= 49*time.Hour)
 	// Output: true
 }
+
+// Revoking an intermediate refuses every certificate under it.
+func ExampleAuthority_Check_revokedIntermediate() {
+	root, _ := ca.NewRoot("example root CA")
+	issuing, _ := root.NewIntermediate("example issuing CA")
+	c, _ := issuing.Issue("api.example.test")
+
+	// The issuing CA's key was stolen.
+	_ = root.Revoke(issuing.Cert.SerialNumber)
+	fmt.Println(errors.Is(root.Check(c.Leaf, issuing.Cert), ca.ErrRevoked))
+	// Output: true
+}
+
+// A receiver has the root and the CRLs the CAs publish - not the CAs.
+func ExampleCheckCert() {
+	root, _ := ca.NewRoot("example root CA")
+	issuing, _ := root.NewIntermediate("example issuing CA")
+	c, _ := issuing.Issue("api.example.test")
+	_ = root.Revoke(issuing.Cert.SerialNumber)
+
+	// What the receiver fetched from where the CAs publish.
+	rootCRL, _ := root.CRL()
+	issuingCRL, _ := issuing.CRL()
+	l1, err := ca.ParseCRL(rootCRL)
+	if err != nil {
+		log.Fatal(err)
+	}
+	l2, err := ca.ParseCRL(issuingCRL)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	err = ca.CheckCert(c.Leaf, root.Pool(), ca.Intermediates(c.Chain...), ca.CRL(l1, l2))
+	fmt.Println(errors.Is(err, ca.ErrRevoked))
+	// Output: true
+}
+
+func ExampleCheckOption() {
+	root, _ := ca.NewRoot("example root CA")
+	issuing, _ := root.NewIntermediate("example issuing CA")
+	c, _ := issuing.Issue("api.example.test")
+
+	opts := []ca.CheckOption{ca.Intermediates(issuing.Cert)}
+	if pemCRL, err := issuing.CRL(); err == nil {
+		if l, err := ca.ParseCRL(pemCRL); err == nil {
+			opts = append(opts, ca.CRL(l))
+		}
+	}
+	fmt.Println(ca.CheckCert(c.Leaf, root.Pool(), opts...))
+	// Output: <nil>
+}
+
+func ExampleIntermediates() {
+	root, _ := ca.NewRoot("example root CA")
+	issuing, _ := root.NewIntermediate("example issuing CA")
+	c, _ := issuing.Issue("api.example.test")
+
+	fmt.Println(ca.CheckCert(c.Leaf, root.Pool()) == nil)                                 // no way to the root
+	fmt.Println(ca.CheckCert(c.Leaf, root.Pool(), ca.Intermediates(issuing.Cert)) == nil) // through the intermediate
+	// Output:
+	// false
+	// true
+}
+
+func ExampleCRL() {
+	root, _ := ca.NewRoot("example root CA")
+	c, _ := root.Issue("laptop-17.example.test", ca.ClientOnly)
+	_ = root.Revoke(c.Leaf.SerialNumber)
+	pemCRL, _ := root.CRL()
+	l, _ := ca.ParseCRL(pemCRL)
+
+	fmt.Println(ca.CheckCert(c.Leaf, root.Pool()) == nil) // no CRL: revocation not checked
+	fmt.Println(errors.Is(ca.CheckCert(c.Leaf, root.Pool(), ca.CRL(l)), ca.ErrRevoked))
+	// Output:
+	// true
+	// true
+}
+
+func ExampleParseCRL() {
+	dir, err := os.MkdirTemp("", "ca-example")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	root, _ := ca.NewRoot("example root CA")
+	c, _ := root.Issue("old.example.test")
+	_ = root.Revoke(c.Leaf.SerialNumber)
+	if err := root.Save(dir); err != nil { // writes crl.pem
+		log.Fatal(err)
+	}
+
+	b, err := os.ReadFile(filepath.Join(dir, "crl.pem")) //nolint:gosec // G304: the example's own file
+	if err != nil {
+		log.Fatal(err)
+	}
+	l, err := ca.ParseCRL(b)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(len(l.RevokedCertificateEntries), l.NextUpdate.After(time.Now()))
+	// Output: 1 true
+}
+
+// A mutual TLS server that refuses clients under a revoked CA.
+func ExampleRevocations() {
+	root, _ := ca.NewRoot("cluster root CA")
+	issuing, _ := root.NewIntermediate("cluster issuing CA")
+	server, _ := issuing.Issue("127.0.0.1")
+	client, _ := issuing.Issue("node-b", ca.ClientOnly)
+
+	var revs ca.Revocations
+	cfg := server.MutualTLS()
+	cfg.VerifyConnection = revs.VerifyConnection
+
+	// The issuing CA is compromised: the root revokes it and publishes a CRL,
+	// and the server sets it.
+	_ = root.Revoke(issuing.Cert.SerialNumber)
+	pemCRL, _ := root.CRL()
+	l, _ := ca.ParseCRL(pemCRL)
+	revs.Set(l)
+
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			done <- err
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		done <- conn.(*tls.Conn).Handshake()
+	}()
+
+	conn, err := tls.Dial("tcp", ln.Addr().String(), client.MutualTLS())
+	if err == nil {
+		_, _ = conn.Read(make([]byte, 1)) // TLS 1.3: the server's refusal arrives here
+		_ = conn.Close()
+	}
+	fmt.Println(errors.Is(<-done, ca.ErrRevoked))
+	// Output: true
+}
+
+func ExampleRevocations_Set() {
+	root, _ := ca.NewRoot("example root CA")
+	var revs ca.Revocations
+
+	// Fetch the issuers' lists and set them again before they end: a CRL is
+	// current for CRLLife (7 days) unless made with Valid.
+	refresh := func() {
+		pemCRL, err := root.CRL() // in a real server: fetched from where the CA publishes it
+		if err != nil {
+			return // keep the lists there are until they go out of date
+		}
+		if l, err := ca.ParseCRL(pemCRL); err == nil {
+			revs.Set(l)
+		}
+	}
+	refresh() // at start, then from a time.Ticker - every hour, say
+	fmt.Println("lists set")
+	// Output: lists set
+}
+
+func ExampleRevocations_VerifyConnection() {
+	root, _ := ca.NewRoot("example root CA")
+	server, _ := root.Issue("api.example.test")
+
+	var revs ca.Revocations
+	// A client refuses a server whose certificate is revoked.
+	client := server.ClientTLS()
+	client.VerifyConnection = revs.VerifyConnection
+	// A server refuses such a client: it must verify client certificates.
+	srv := server.MutualTLS()
+	srv.VerifyConnection = revs.VerifyConnection
+	fmt.Println(srv.ClientAuth == tls.RequireAndVerifyClientCert)
+	// Output: true
+}

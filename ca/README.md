@@ -148,6 +148,8 @@ openssl crl -in pki/issuing/crl.pem -CAfile pki/issuing/ca.crt -noout
 
 ML-DSA certificates set TLS 1.3 as the minimum, because TLS 1.2 cannot carry them; the rest allow TLS 1.2.
 
+Go's TLS checks the chain and the dates but never revocation, so these configs accept a revoked certificate until it expires. To refuse one, add `Revocations` (see [On the receiving side](#on-the-receiving-side)).
+
 ## Revocation
 
 ```go
@@ -166,7 +168,36 @@ err = root.Revoke(inter.Cert.SerialNumber)
 err = root.Check(cert.Leaf, inter.Cert) // ca.ErrRevoked: issued under a revoked CA
 ```
 
-A CA knows only its own revocations: one made by an intermediate under it, or by the CA above it, is in that CA's CRL. [wg](../wg)'s `CheckCert` makes the same check with the CRL, from the same code.
+A CA knows only its own revocations: one made by an intermediate under it, or by the CA above it, is in that CA's CRL - which `CheckCert` takes.
+
+## On the receiving side
+
+A server taking client certificates, or a client checking a server, has the root and the CRLs the CAs publish - not the CAs. It checks with those:
+
+```go
+l, err := ca.ParseCRL(pemCRL)            // PEM (crl.pem) or DER, as fetched
+err = ca.CheckCert(cert, roots, ca.Intermediates(chain...), ca.CRL(rootList, issuingList))
+// ca.ErrRevoked, ca.ErrExpired, ca.ErrStaleCRL (a list past its next update: fetch the newer one)
+```
+
+In TLS, `Revocations` makes the same check during the handshake, for either side:
+
+```go
+var revs ca.Revocations
+cfg := cert.MutualTLS()
+cfg.VerifyConnection = revs.VerifyConnection
+revs.Set(rootList, issuingList)          // again whenever newer lists are published
+```
+
+| | |
+| --- | --- |
+| a CRL lists the certificate, or a CA above it | refused, `ErrRevoked`: revoking an intermediate refuses everything under it |
+| a list is past its next update | refused, `ErrStaleCRL`, until a newer one is set |
+| no list for an issuer | that issuer is not checked for revocation |
+| a resumed TLS session | checked again: `VerifyConnection` runs on resumption, where `VerifyPeerCertificate` does not |
+| a certificate TLS did not verify (`InsecureSkipVerify`, `RequireAnyClientCert`) | refused: there is no chain to check |
+
+Every certificate a list covers is refused while the list is out of date, so set newer lists well before `NextUpdate` - a CRL is current for `CRLLife` (7 days) unless made with `Valid`. [wg](../wg)'s `CheckCert` makes the same check for WireGuard peers, from the same code. [wg](../wg)'s `CheckCert` makes the same check with the CRL, from the same code.
 
 ## What it does not do
 

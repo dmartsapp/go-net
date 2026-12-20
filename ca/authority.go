@@ -482,12 +482,11 @@ var ErrExpired = pki.ErrExpired
 // own revocations in place of a published CRL.
 //
 // Only this CA's revocations are known to it: a certificate an intermediate
-// under it revoked, or this CA revoked by the one above it, passes here. Those
-// are in the CRLs the other CAs publish.
+// under it revoked, or this CA revoked by the one above it, passes here. To
+// check those, give their CRLs to CheckCert, as a receiver does.
 //
-// A server that takes client certificates from this CA can call it from
-// tls.Config's VerifyConnection (ConnectionState.VerifiedChains), to refuse
-// revoked clients.
+// A TLS side that has the CRLs but not the CA refuses revoked peers with
+// Revocations.
 func (a *Authority) Check(c *x509.Certificate, chain ...*x509.Certificate) error {
 	path, err := pki.Check(c, pki.Trust{Roots: a.Pool(), Intermediates: append(chain, a.issuers()...)})
 	if err != nil {

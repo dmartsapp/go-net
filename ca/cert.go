@@ -168,9 +168,12 @@ func (c *Cert) ClientTLS() *tls.Config {
 // root (tls.RequireAndVerifyClientCert). TLS 1.2 and later (1.3 only for an
 // ML-DSA key). It panics if the Cert has no key.
 //
-// Any certificate from the root is accepted: to admit only some (by name,
-// organisation or a Kubernetes-style group), check the peer's certificate in
-// VerifyPeerCertificate or in the handler (r.TLS.PeerCertificates).
+// Any certificate from the root is accepted, revoked ones too: to refuse
+// revoked peers, set VerifyConnection to a Revocations' method. To admit
+// only some (by name, organisation or a Kubernetes-style group), check the
+// peer's certificate in VerifyConnection or in the handler
+// (r.TLS.PeerCertificates) - not in VerifyPeerCertificate, which Go skips
+// when a session is resumed.
 func (c *Cert) MutualTLS() *tls.Config {
 	p := c.pool()
 	return &tls.Config{
