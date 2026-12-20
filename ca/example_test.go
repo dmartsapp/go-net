@@ -835,3 +835,38 @@ func ExampleRevocations_VerifyConnection() {
 	fmt.Println(srv.ClientAuth == tls.RequireAndVerifyClientCert)
 	// Output: true
 }
+
+// The CA checks a whole Cert: the chain comes with it.
+func ExampleAuthority_CheckCert() {
+	root, _ := ca.NewRoot("example root CA")
+	issuing, _ := root.NewIntermediate("example issuing CA")
+	c, _ := issuing.Issue("api.example.test")
+	fmt.Println(root.CheckCert(c))
+
+	// The issuing CA revoked the certificate: the root learns it from the
+	// issuing CA's list.
+	_ = issuing.Revoke(c.Leaf.SerialNumber)
+	pemCRL, _ := issuing.CRL()
+	l, _ := ca.ParseCRL(pemCRL)
+	fmt.Println(errors.Is(root.CheckCert(c, ca.CRL(l)), ca.ErrRevoked))
+	// Output:
+	// <nil>
+	// true
+}
+
+// A certificate saved without its chain cannot be followed to the root.
+func ExampleAuthority_CheckCert_incompleteChain() {
+	root, _ := ca.NewRoot("example root CA")
+	issuing, _ := root.NewIntermediate("example issuing CA")
+	c, _ := issuing.Issue("api.example.test")
+
+	bare := &ca.Cert{Leaf: c.Leaf} // a .crt holding the certificate alone
+	err := root.CheckCert(bare)
+	fmt.Println(errors.Is(err, ca.ErrIncompleteChain))
+	fmt.Println(err)
+	fmt.Println(root.CheckCert(bare, ca.Intermediates(issuing.Cert)))
+	// Output:
+	// true
+	// ca: the chain to the root is incomplete: "api.example.test" was issued by "example issuing CA", whose certificate was not given - give the certificate's chain
+	// <nil>
+}

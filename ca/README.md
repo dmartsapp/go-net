@@ -170,6 +170,23 @@ err = root.Check(cert.Leaf, inter.Cert) // ca.ErrRevoked: issued under a revoked
 
 A CA knows only its own revocations: one made by an intermediate under it, or by the CA above it, is in that CA's CRL - which `CheckCert` takes.
 
+`CheckCert` checks a whole `Cert` - the chain comes with it (`Issue`, `Sign` and `LoadCert` fill it in) - and takes the lists of the CAs under this one:
+
+```go
+err = root.CheckCert(cert)                    // the chain, the dates, the root's own revocations at every level
+err = root.CheckCert(cert, ca.CRL(issuingList)) // and the certificates the issuing CA revoked
+```
+
+| | |
+| --- | --- |
+| the certificate, or a CA above it, has expired or is not valid yet | `ErrExpired`, naming which one; checked before revocation |
+| revoked by this CA, or on a list given | `ErrRevoked`, naming which one |
+| a list given is past its next update | `ErrStaleCRL` |
+| the chain stops short of the root (a `.crt` holding the certificate alone) | `ErrIncompleteChain`, naming the certificate and its missing issuer: give the chain, or `ca.Intermediates(...)` |
+| from another root | Go's `x509.UnknownAuthorityError` |
+
+Taking the holder's chain is safe: every certificate in it must be signed by the next, up to the root, so a forged or swapped intermediate is refused. `Check(leaf, chain...)` stays for TLS, where a peer's certificates are a `[]*x509.Certificate`.
+
 ## On the receiving side
 
 A server taking client certificates, or a client checking a server, has the root and the CRLs the CAs publish - not the CAs. It checks with those:

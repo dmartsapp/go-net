@@ -282,3 +282,145 @@ func TestRevocationsSetNil(t *testing.T) {
 		t.Errorf("nil lists kept: %d", len(revs.lists))
 	}
 }
+
+// expiredCA is a CA certificate under parent that ended an hour ago, with
+// its key, and a certificate it issued that is itself still valid.
+func expiredCA(t *testing.T, parent *Authority) (*Authority, *x509.Certificate) {
+	t.Helper()
+	key := must(NewKey())
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(4242), Subject: pkix.Name{CommonName: "old issuing CA"},
+		NotBefore: time.Now().Add(-48 * time.Hour), NotAfter: time.Now().Add(-time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}, parent.Cert, key.Public(), parent.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := &Authority{Cert: must(x509.ParseCertificate(der)), Key: key, Chain: []*x509.Certificate{parent.Cert}}
+	der, err = x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(4243), Subject: pkix.Name{CommonName: "under-old.test"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+	}, old.Cert, must(NewKey()).Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return old, must(x509.ParseCertificate(der))
+}
+
+func TestAuthorityCheckCert(t *testing.T) {
+	p := newPKI3(t)
+	if err := p.root.CheckCert(p.leaf); err != nil {
+		t.Fatalf("a Cert with its chain: %v", err)
+	}
+	if err := p.inter.CheckCert(p.leaf); err != nil {
+		t.Fatalf("checked by its own issuer: %v", err)
+	}
+
+	// The intermediate revokes the leaf: the root knows only with its list.
+	_ = p.inter.Revoke(p.leaf.Leaf.SerialNumber)
+	interList := parsed(t, p.inter)
+	if err := p.root.CheckCert(p.leaf); err != nil {
+		t.Errorf("without the intermediate's list: %v", err)
+	}
+	if err := p.root.CheckCert(p.leaf, CRL(interList)); !errors.Is(err, ErrRevoked) || !strings.Contains(err.Error(), `"leaf.test"`) {
+		t.Errorf("with the intermediate's list: %v", err)
+	}
+	if err := p.root.CheckCert(p.other, CRL(interList)); err != nil {
+		t.Errorf("another certificate, not revoked: %v", err)
+	}
+	if err := p.root.CheckCert(p.other, CRL(staleCRL(t, p.inter))); !errors.Is(err, ErrStaleCRL) {
+		t.Errorf("a stale list: %v", err)
+	}
+
+	// The root revokes the intermediate: its own revocation, no list needed.
+	_ = p.root.Revoke(p.inter.Cert.SerialNumber)
+	if err := p.root.CheckCert(p.other); !errors.Is(err, ErrRevoked) || !strings.Contains(err.Error(), `"inter"`) {
+		t.Errorf("under a revoked intermediate: %v", err)
+	}
+
+	if err := p.root.CheckCert(nil); err == nil {
+		t.Error("nil Cert")
+	}
+	if err := p.root.CheckCert(&Cert{}); err == nil {
+		t.Error("Cert with no Leaf")
+	}
+}
+
+func TestIncompleteChain(t *testing.T) {
+	p := newPKI3(t)
+	bare := &Cert{Leaf: p.leaf.Leaf} // a .crt that holds the leaf alone
+
+	for name, err := range map[string]error{
+		"Authority.CheckCert": p.root.CheckCert(bare),
+		"Authority.Check":     p.root.Check(p.leaf.Leaf),
+		"CheckCert":           CheckCert(p.leaf.Leaf, p.root.Pool()),
+	} {
+		if !errors.Is(err, ErrIncompleteChain) || !strings.Contains(err.Error(), `"leaf.test" was issued by "inter"`) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := p.root.CheckCert(bare, Intermediates(p.inter.Cert)); err != nil {
+		t.Errorf("chain given with Intermediates: %v", err)
+	}
+
+	// Two levels: the chain given stops at the middle CA.
+	root := must(NewRoot("root", MaxPathLen(2)))
+	upper := must(root.NewIntermediate("upper", MaxPathLen(1)))
+	lower := must(upper.NewIntermediate("lower"))
+	c := must(lower.Issue("deep.test"))
+	err := root.Check(c.Leaf, lower.Cert)
+	if !errors.Is(err, ErrIncompleteChain) || !strings.Contains(err.Error(), `"lower" was issued by "upper"`) {
+		t.Errorf("chain stops short: %v", err)
+	}
+	if err := root.CheckCert(c); err != nil {
+		t.Errorf("the whole Cert: %v", err)
+	}
+
+	// Another root's certificate, with its whole chain: Go's error, not
+	// ErrIncompleteChain.
+	q := newPKI3(t)
+	err = p.root.CheckCert(q.leaf)
+	var unknown x509.UnknownAuthorityError
+	if errors.Is(err, ErrIncompleteChain) || !errors.As(err, &unknown) {
+		t.Errorf("another root: %v", err)
+	}
+}
+
+func TestExpiredInChain(t *testing.T) {
+	root := must(NewRoot("root"))
+	old, under := expiredCA(t, root)
+	c := &Cert{Leaf: under, Chain: []*x509.Certificate{old.Cert, root.Cert}}
+
+	for name, err := range map[string]error{
+		"Authority.CheckCert": root.CheckCert(c),
+		"Authority.Check":     root.Check(under, old.Cert),
+		"CheckCert":           CheckCert(under, root.Pool(), Intermediates(old.Cert)),
+	} {
+		if !errors.Is(err, ErrExpired) || !strings.Contains(err.Error(), `"old issuing CA"`) {
+			t.Errorf("valid certificate under an expired intermediate, %s: %v", name, err)
+		}
+	}
+	// Expired and revoked: expiry is reported - it is checked first.
+	_ = root.Revoke(old.Cert.SerialNumber)
+	if err := root.CheckCert(c); !errors.Is(err, ErrExpired) {
+		t.Errorf("expired and revoked: %v", err)
+	}
+
+	// An expired leaf under a valid intermediate.
+	p := newPKI3(t)
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(77), Subject: pkix.Name{CommonName: "ended.test"},
+		NotBefore: time.Now().Add(-48 * time.Hour), NotAfter: time.Now().Add(-time.Hour),
+	}, p.inter.Cert, must(NewKey()).Public(), p.inter.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := &Cert{Leaf: must(x509.ParseCertificate(der)), Chain: p.leaf.Chain}
+	if err := p.root.CheckCert(ended); !errors.Is(err, ErrExpired) || !strings.Contains(err.Error(), `"ended.test"`) {
+		t.Errorf("expired leaf: %v", err)
+	}
+	// Expired and without its chain: expiry is reported first too.
+	if err := p.root.CheckCert(&Cert{Leaf: ended.Leaf}); !errors.Is(err, ErrExpired) {
+		t.Errorf("expired leaf, no chain: %v", err)
+	}
+}

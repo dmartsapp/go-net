@@ -488,9 +488,47 @@ var ErrExpired = pki.ErrExpired
 // A TLS side that has the CRLs but not the CA refuses revoked peers with
 // Revocations.
 func (a *Authority) Check(c *x509.Certificate, chain ...*x509.Certificate) error {
-	path, err := pki.Check(c, pki.Trust{Roots: a.Pool(), Intermediates: append(chain, a.issuers()...)})
+	return a.check(c, chain, nil)
+}
+
+// CheckCert is Check for a whole Cert: the certificate, through the chain it
+// carries (Issue, Sign and LoadCert fill it in), so nothing needs passing
+// alongside. It is the same check - the chain to the root, the dates, this
+// CA's own revocations at every level (ErrRevoked) - plus the revocation
+// lists given with CRL: an intermediate's list refuses the certificates that
+// intermediate revoked, which this CA cannot know. A stale list is refused
+// (ErrStaleCRL). Intermediates adds CAs the Cert does not carry, as for one
+// loaded from a file that holds the certificate alone; without them, such a
+// Cert is refused with ErrIncompleteChain.
+//
+// Taking the holder's chain is safe: every certificate in it must be signed
+// by the next, up to this CA's root, so a forged or swapped intermediate is
+// refused. The package-level CheckCert is the same check made by a receiver
+// that has the root but not the CA.
+func (a *Authority) CheckCert(c *Cert, opts ...CheckOption) error {
+	if c == nil || c.Leaf == nil {
+		return errors.New("ca: no certificate")
+	}
+	var s checkSettings
+	for _, o := range opts {
+		if o != nil {
+			o(&s)
+		}
+	}
+	chain := append(append([]*x509.Certificate(nil), c.Chain...), s.trust.Intermediates...)
+	return a.check(c.Leaf, chain, s.trust.CRLs)
+}
+
+// check is Check and CheckCert: c through chain to this CA's root, with
+// this CA's revocations and the lists given.
+func (a *Authority) check(c *x509.Certificate, chain []*x509.Certificate, crls []*x509.RevocationList) error {
+	if c == nil {
+		return errors.New("ca: no certificate")
+	}
+	inter := append(append([]*x509.Certificate(nil), chain...), a.issuers()...)
+	path, err := pki.Check(c, pki.Trust{Roots: a.Pool(), Intermediates: inter, CRLs: crls})
 	if err != nil {
-		return fmt.Errorf("ca: %w", err)
+		return fmt.Errorf("ca: %w", incomplete(err, c, inter))
 	}
 	// path is c first, the root last: each certificate's issuer follows it.
 	for i := 0; i+1 < len(path); i++ {

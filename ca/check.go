@@ -1,6 +1,7 @@
 package ca
 
 import (
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -16,6 +17,65 @@ import (
 // newer list; until then the certificate is refused. Match it with
 // errors.Is. go-net/wg returns the same value.
 var ErrStaleCRL = pki.ErrStaleCRL
+
+// ErrIncompleteChain is returned, wrapped, by Authority.Check,
+// Authority.CheckCert and CheckCert when the certificate cannot be followed
+// up to the root: the topmost certificate given - often the certificate
+// itself, with no chain - was issued by a CA whose certificate is not there.
+// The message names both. Give the chain the certificate came with: a Cert's
+// Chain, the intermediates a TLS peer sent, or Intermediates. A certificate
+// whose chain ends in another root, one not trusted here, gets Go's
+// x509.UnknownAuthorityError instead. Match it with errors.Is.
+var ErrIncompleteChain = errors.New("the chain to the root is incomplete")
+
+// incomplete is err, or ErrIncompleteChain naming the missing issuer when err
+// is Go's unknown-authority error and the certificates given stop short of a
+// root: the topmost one reached from c through inter is not self-issued.
+func incomplete(err error, c *x509.Certificate, inter []*x509.Certificate) error {
+	var unknown x509.UnknownAuthorityError
+	if !errors.As(err, &unknown) {
+		return err
+	}
+	top := c
+	for range len(inter) { // at most one step per certificate: no loops
+		next := issuerOf(top, inter)
+		if next == nil {
+			break
+		}
+		top = next
+	}
+	if bytes.Equal(top.RawIssuer, top.RawSubject) {
+		return err // a root of its own, not trusted here
+	}
+	return fmt.Errorf("%w: %s was issued by %s, whose certificate was not given - give the certificate's chain",
+		ErrIncompleteChain, certName(top), issuerName(top))
+}
+
+// issuerOf is the certificate in list that issued c, or nil.
+func issuerOf(c *x509.Certificate, list []*x509.Certificate) *x509.Certificate {
+	for _, x := range list {
+		if x != c && bytes.Equal(x.RawSubject, c.RawIssuer) && c.CheckSignatureFrom(x) == nil {
+			return x
+		}
+	}
+	return nil
+}
+
+// certName and issuerName are how errors name a certificate and its issuer:
+// the common name, or the whole subject.
+func certName(c *x509.Certificate) string {
+	if c.Subject.CommonName != "" {
+		return fmt.Sprintf("%q", c.Subject.CommonName)
+	}
+	return fmt.Sprintf("%q", c.Subject.String())
+}
+
+func issuerName(c *x509.Certificate) string {
+	if c.Issuer.CommonName != "" {
+		return fmt.Sprintf("%q", c.Issuer.CommonName)
+	}
+	return fmt.Sprintf("%q", c.Issuer.String())
+}
 
 // ParseCRL reads a certificate revocation list: PEM ("X509 CRL", what
 // Authority.CRL makes and Save writes as crl.pem, skipping any other blocks)
@@ -60,10 +120,11 @@ func CRL(lists ...*x509.RevocationList) CheckOption {
 // certificate must chain to one of roots (through the Intermediates given),
 // it and every CA above it must be valid now (ErrExpired), none of them may
 // be on a list given with CRL (ErrRevoked), and those lists must be current
-// (ErrStaleCRL). Any key usage passes: what the certificate is for is the
+// (ErrStaleCRL). Without the intermediates it needs, it is refused with
+// ErrIncompleteChain. Any key usage passes: what the certificate is for is the
 // caller's to check.
 //
-// Authority.Check is the same check made by the CA, with its own
+// Authority.CheckCert is the same check made by the CA, with its own
 // revocations; go-net/wg's CheckCert makes it for a WireGuard peer. For a
 // TLS connection, Revocations makes it during the handshake.
 func CheckCert(cert *x509.Certificate, roots *x509.CertPool, opts ...CheckOption) error {
@@ -80,7 +141,7 @@ func CheckCert(cert *x509.Certificate, roots *x509.CertPool, opts ...CheckOption
 		}
 	}
 	if _, err := pki.Check(cert, s.trust); err != nil {
-		return fmt.Errorf("ca: %w", err)
+		return fmt.Errorf("ca: %w", incomplete(err, cert, s.trust.Intermediates))
 	}
 	return nil
 }
