@@ -7,8 +7,8 @@ require (
 	github.com/dmartsapp/go-net/ca v0.0.0
 	github.com/dmartsapp/go-net/dns v0.0.0
 	github.com/dmartsapp/go-net/iface v0.3.2
-	github.com/dmartsapp/go-net/multipath v0.0.0
 	github.com/dmartsapp/go-net/ipvs v0.0.0-00010101000000-000000000000
+	github.com/dmartsapp/go-net/multipath v0.0.0
 	github.com/dmartsapp/go-net/neigh v0.0.0-00010101000000-000000000000
 	github.com/dmartsapp/go-net/netlink v0.3.0
 	github.com/dmartsapp/go-net/ping v0.0.0
@@ -22,6 +22,7 @@ require (
 )
 
 require (
+	github.com/dmartsapp/go-net/internal/pki v0.1.0 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/hashicorp/go-hclog v1.6.3 // indirect
 	github.com/hashicorp/go-immutable-radix v1.3.1 // indirect
@@ -42,8 +43,9 @@ replace (
 	github.com/dmartsapp/go-net/ca => ../ca
 	github.com/dmartsapp/go-net/dns => ../dns
 	github.com/dmartsapp/go-net/iface => ../iface
-	github.com/dmartsapp/go-net/multipath => ../multipath
+	github.com/dmartsapp/go-net/internal/pki => ../internal/pki
 	github.com/dmartsapp/go-net/ipvs => ../ipvs
+	github.com/dmartsapp/go-net/multipath => ../multipath
 	github.com/dmartsapp/go-net/neigh => ../neigh
 	github.com/dmartsapp/go-net/netlink => ../netlink
 	github.com/dmartsapp/go-net/ping => ../ping

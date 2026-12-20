@@ -209,3 +209,41 @@ func TestRootBadInput(t *testing.T) {
 		t.Errorf("a bad peer was added: %+v", d.Peers)
 	}
 }
+
+// A peer set from its certificate: the kernel has the certified key and
+// addresses, and a revoked certificate is refused before anything is set.
+func TestRootPeerFromCert(t *testing.T) {
+	testns.Enter(t)
+	err := AddAsRoot("wgc", newKey(t), Listen(51830), Address(netip.MustParsePrefix("10.9.0.1/32")))
+	if errors.Is(err, syscall.EOPNOTSUPP) {
+		t.Skip("no wireguard module")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := mkCA(t, "wg root", nil)
+	k := newKey(t)
+	cert := root.peer(t, "peer-a", k, time.Now().Add(time.Hour), "10.9.0.2")
+	p, err := CheckCert(cert, poolOf(root.cert))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SetPeerAsRoot("wgc", p.Key, Allow(p.Allowed...)); err != nil {
+		t.Fatal(err)
+	}
+	d, err := ShowAsRoot("wgc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := d.Peer(k.Public())
+	if !ok || !slices.Equal(got.Allowed, []netip.Prefix{netip.MustParsePrefix("10.9.0.2/32")}) {
+		t.Errorf("%+v", d)
+	}
+	if !hasRoute(t, "10.9.0.2/32", "wgc") {
+		t.Error("no route to the certified address")
+	}
+	revoked := CRL(root.crl(t, time.Now().Add(time.Hour), cert))
+	if _, err := CheckCert(cert, poolOf(root.cert), revoked); !errors.Is(err, ErrRevoked) {
+		t.Errorf("revoked: %v", err)
+	}
+}

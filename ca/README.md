@@ -36,6 +36,7 @@ Only a handful, all strong. Nothing weaker is made, signed for or accepted: no R
 | `MLDSA65` | ML-DSA-65 (FIPS 204) | post-quantum; TLS 1.3 only; OpenSSL 3.5 or newer reads it |
 | `MLDSA87` | ML-DSA-87 (FIPS 204) | post-quantum, the strongest set; as `MLDSA65` |
 | `RSA4096` | RSA 4096 bits, SHA-384 | legacy clients that know nothing newer |
+| `X25519` | X25519, key agreement only | WireGuard's key: never made here and never a CA's, as it cannot sign - certified with `IssueFor` (below) |
 
 A CA's algorithm and its certificates' are independent: a P-384 intermediate can issue ML-DSA certificates, and the other way round. `ParseAlgorithm("ML-DSA-65")` reads the names a config file might use ("P256", "p-384", "Ed25519", "MLDSA87", "RSA-4096", ...).
 
@@ -98,6 +99,20 @@ openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout web.
   -subj /CN=web.dmarts.app -addext subjectAltName=DNS:web.dmarts.app -out web.csr
 ```
 
+## WireGuard keys
+
+A WireGuard key is X25519: it cannot sign, so it cannot make a request either. `IssueFor` certifies the public key it is handed, for a name and the peer's tunnel address. The certificate's only key usage is key agreement, so it is no TLS certificate. A peer checks it with [wg](../wg)'s `CheckCert`, which takes the key and the addresses from it.
+
+```go
+// On the peer: wg.NewKey(), and send the public half - key.Public().ECDH().
+cert, err := inter.IssueFor("peer-a", pub, ca.Also("10.9.0.2"))   // 90 days; no Key: the peer has it
+err = cert.Save("pki/peers", "peer-a")                              // peer-a.crt, to send back
+```
+
+There is no proof of possession: an X25519 key cannot sign a request, so whoever hands the key over has to be trusted, as with WireGuard's own peer setup. The private key never leaves the peer. A key that can sign is refused: `Sign` certifies it, from a request that proves its holder has the key.
+
+Go's `x509` does not make certificates for X25519 keys. `IssueFor` makes the certificate with a stand-in key, puts the X25519 key in its place and signs it again with the CA's key, then checks it like every certificate it signs. openssl reads and verifies the result.
+
 ## Files
 
 ```go
@@ -137,12 +152,14 @@ ML-DSA certificates set TLS 1.3 as the minimum, because TLS 1.2 cannot carry the
 
 ```go
 err = inter.Revoke(cert.Leaf.SerialNumber)
-err = inter.Check(cert.Leaf)           // ca.ErrRevoked; also checks the chain and the dates
+err = inter.Check(cert.Leaf)           // ca.ErrRevoked, ca.ErrExpired; also checks the chain
 crl, err := inter.CRL()                // PEM, valid CRLLife: publish it, and make a new one before then
 err = inter.Save("pki/issuing")        // keeps the revocations, in crl.pem
 ```
 
 Each CRL has a number one higher than the last, and the number carries over through `Save` and `Load`.
+
+`Check` is the check every receiver of the certificate makes - its chain, its dates and revocation - with the CA's own revocations in place of a published CRL. [wg](../wg)'s `CheckCert` makes the same check with the CRL, from the same code.
 
 ## What it does not do
 

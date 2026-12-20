@@ -2,6 +2,7 @@ package ca
 
 import (
 	"bytes"
+	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/pem"
 	"os"
@@ -157,6 +158,19 @@ func TestOpenSSL(t *testing.T) {
 				"-verify_hostname", "from-openssl.test", write(t, at("from.pem"), CertPEM(got.Leaf)))
 		})
 	}
+}
+
+// pkcs8 and mldsaBoth are PKCS#8 and ML-DSA's "seed and expanded key" form,
+// as internal/pki reads them.
+type pkcs8 struct {
+	Version    int
+	Algo       pkix.AlgorithmIdentifier
+	PrivateKey []byte
+}
+
+type mldsaBoth struct {
+	Seed     []byte
+	Expanded []byte
 }
 
 // mldsaTampered changes K in the expanded half of openssl's ML-DSA key: the

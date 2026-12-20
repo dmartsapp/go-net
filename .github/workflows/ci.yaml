@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [netlink, ping, dns, telnet, udp, web, speed, iface, addr, route, neigh, ipvs, wg, multipath, raft, ca, examples, docsite]
+        module: [netlink, ping, dns, telnet, udp, web, speed, iface, addr, route, neigh, ipvs, wg, multipath, raft, internal/pki, ca, examples, docsite]
     steps:
       - uses: actions/checkout@v5
 
@@ -107,7 +107,7 @@ jobs:
 
       - name: go vet and go test -race, module by module
         run: |
-          for m in netlink ping dns telnet udp web speed iface addr route neigh ipvs wg multipath raft ca examples docsite; do
+          for m in netlink ping dns telnet udp web speed iface addr route neigh ipvs wg multipath raft internal/pki ca examples docsite; do
             echo "::group::$m"
             (cd "$m" && go vet ./... && go test ./... -race -v) || exit 1
             echo "::endgroup::"
@@ -184,6 +184,6 @@ jobs:
 
       - name: Build every module for ${{ matrix.goos }}/${{ matrix.goarch }}
         run: |
-          for m in netlink ping dns telnet udp web speed iface addr route neigh ipvs wg multipath raft ca examples docsite; do
+          for m in netlink ping dns telnet udp web speed iface addr route neigh ipvs wg multipath raft internal/pki ca examples docsite; do
             (cd "$m" && go build ./...) || exit 1
           done

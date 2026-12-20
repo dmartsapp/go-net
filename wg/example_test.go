@@ -1,9 +1,13 @@
 package wg_test
 
 import (
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"log"
 	"net/netip"
+	"os"
 	"time"
 
 	"github.com/dmartsapp/go-net/wg"
@@ -342,4 +346,120 @@ func ExampleDeleteAsRoot() {
 	if err := wg.DeleteAsRoot("wg0"); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// readCert and readCRL read the PEM files a CA such as go-net/ca writes
+// (Cert.Save, Authority.CRL), with the standard library alone.
+func readCert(path string) *x509.Certificate {
+	b, err := os.ReadFile(path) //nolint:gosec // G304: the example's own file names
+	if err != nil {
+		log.Fatal(err)
+	}
+	block, _ := pem.Decode(b)
+	if block == nil {
+		log.Fatalf("%s: no PEM", path)
+	}
+	c, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return c
+}
+
+func readCRL(path string) *x509.RevocationList {
+	b, err := os.ReadFile(path) //nolint:gosec // G304: the example's own file names
+	if err != nil {
+		log.Fatal(err)
+	}
+	block, _ := pem.Decode(b)
+	if block == nil {
+		log.Fatalf("%s: no PEM", path)
+	}
+	l, err := x509.ParseRevocationList(block.Bytes)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return l
+}
+
+// A peer from its certificate: checked against the root this machine trusts
+// and the issuer's published CRL, then set with the key and addresses the
+// certificate holds. The peer sent peer-b.crt and the intermediate that
+// issued it; the root and the CRL come from the CA.
+func ExampleCheckCert() {
+	roots := x509.NewCertPool()
+	roots.AddCert(readCert("/etc/wg-pki/root.crt"))
+	p, err := wg.CheckCert(readCert("peer-b.crt"), roots,
+		wg.Intermediates(readCert("issuing.crt")),
+		wg.CRL(readCRL("/etc/wg-pki/issuing.crl")))
+	if err != nil {
+		log.Fatal(err) // errors.Is(err, wg.ErrRevoked), wg.ErrExpired, wg.ErrStaleCRL
+	}
+	err = wg.SetPeerAsRoot("wg0", p.Key, wg.Endpoint("site-b.example.com:51820"), wg.Allow(p.Allowed...))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("%s until %s\n", p.Name, p.Expires.Format(time.DateOnly))
+}
+
+// What a certificate says about its peer, once checked.
+func ExampleCertified() {
+	roots := x509.NewCertPool()
+	roots.AddCert(readCert("root.crt"))
+	p, err := wg.CheckCert(readCert("peer-b.crt"), roots)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(p.Name, p.Key, p.Allowed)
+	if time.Until(p.Expires) < 7*24*time.Hour {
+		fmt.Println("renew it: it ends", p.Expires.Format(time.DateOnly))
+	}
+}
+
+// The options CheckCert takes: none are needed when the root signed the
+// certificate itself and revocation is not checked.
+func ExampleCertOption() {
+	opts := []wg.CertOption{
+		wg.Intermediates(readCert("issuing.crt")),
+		wg.CRL(readCRL("issuing.crl"), readCRL("root.crl")),
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(readCert("root.crt"))
+	if _, err := wg.CheckCert(readCert("peer-b.crt"), roots, opts...); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// The intermediate that issued the peer's certificate, sent with it.
+func ExampleIntermediates() {
+	roots := x509.NewCertPool()
+	roots.AddCert(readCert("root.crt"))
+	_, err := wg.CheckCert(readCert("peer-b.crt"), roots, wg.Intermediates(readCert("issuing.crt")))
+	fmt.Println(err)
+}
+
+// A revoked peer is refused before anything is set; fetch the CRL again
+// when it is out of date.
+func ExampleCRL() {
+	roots := x509.NewCertPool()
+	roots.AddCert(readCert("root.crt"))
+	_, err := wg.CheckCert(readCert("peer-b.crt"), roots, wg.CRL(readCRL("root.crl")))
+	switch {
+	case errors.Is(err, wg.ErrRevoked):
+		fmt.Println("revoked: take the peer out (RemovePeerAsRoot)")
+	case errors.Is(err, wg.ErrStaleCRL):
+		fmt.Println("the CRL is out of date: fetch the new one")
+	}
+}
+
+// A WireGuard public key as crypto/ecdh's key: what go-net/ca's
+// Authority.IssueFor certifies.
+func ExampleKey_ECDH() {
+	key, err := wg.NewKey()
+	if err != nil {
+		log.Fatal(err)
+	}
+	pub := key.Public().ECDH() // send this to the CA: ca.IssueFor("peer-a", pub, ca.Also("10.9.0.2"))
+	fmt.Println(len(pub.Bytes()), "bytes")
+	// Output: 32 bytes
 }

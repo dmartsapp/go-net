@@ -18,10 +18,16 @@
 // routes to what its peers allow by go-net/route; only the keys and peers are
 // WireGuard's own (its generic netlink family, through go-net/netlink).
 //
-// Every function but NewKey, NewPresharedKey and ParseKey needs root
-// (CAP_NET_ADMIN), and ends in AsRoot; it needs the wireguard kernel module
-// too (in Linux since 5.6). On other systems they return an error that wraps
-// errors.ErrUnsupported.
+// A peer may come with a certificate - go-net/ca's Authority.IssueFor makes
+// one for a WireGuard key. CheckCert checks it against the roots this machine
+// trusts and the published revocation lists, and gives the key and addresses
+// to set the peer with: one root is trusted instead of every peer's key, and
+// a peer's key expires and can be revoked.
+//
+// Every function but NewKey, NewPresharedKey, ParseKey and CheckCert needs
+// root (CAP_NET_ADMIN), and ends in AsRoot; it needs the wireguard kernel
+// module too (in Linux since 5.6). On other systems they return an error that
+// wraps errors.ErrUnsupported.
 package wg
 
 import (

@@ -28,6 +28,10 @@
 // under 3072 bits, no SHA-1, no other curves ([ErrWeakKey]). A CA's algorithm
 // and its certificates' are independent.
 //
+// X25519, WireGuard's key, cannot sign: it is never made here and never a
+// CA's, but [Authority.IssueFor] certifies one made elsewhere, for go-net/wg's
+// CheckCert to check.
+//
 // # Names
 //
 // A certificate's names are told apart by their form: an IP address
@@ -68,8 +72,9 @@ package ca
 import (
 	"crypto/x509/pkix"
 	"fmt"
-	"strings"
 	"time"
+
+	"github.com/dmartsapp/go-net/internal/pki"
 )
 
 // Algorithm is a kind of key, and with it how certificates are signed: the
@@ -88,6 +93,7 @@ type Algorithm int
 //	MLDSA65    ML-DSA-65 (FIPS 204)          1.3 only            Go 1.27+, OpenSSL 3.5+
 //	MLDSA87    ML-DSA-87 (FIPS 204)          1.3 only            as MLDSA65
 //	RSA4096    RSA 4096 bits, SHA-384        1.2 and 1.3         everything, including old clients
+//	X25519     X25519 (key agreement only)   -                   WireGuard; certified with IssueFor
 //
 // ML-DSA is post-quantum: a quantum computer that breaks ECDSA, Ed25519 and
 // RSA does not break it. ML-DSA-65 is NIST's category 3 (about AES-192),
@@ -95,6 +101,10 @@ type Algorithm int
 // Keys and signatures are larger, and so is every TLS handshake: a P-256
 // end certificate is about 450 bytes (DER), RSA-4096 about 1.4 KB, ML-DSA-65
 // about 5.6 KB and ML-DSA-87 about 7.5 KB.
+//
+// X25519 is WireGuard's key. It cannot sign, so it is never a CA's key, never
+// made here and never in a TLS certificate: an X25519 key made elsewhere is
+// certified with [Authority.IssueFor].
 const (
 	P256    Algorithm = iota + 1 // ECDSA P-256, signing with SHA-256: every TLS stack and browser
 	P384                         // ECDSA P-384, signing with SHA-384: every TLS stack and browser
@@ -103,37 +113,26 @@ const (
 	MLDSA65                      // ML-DSA-65, post-quantum (FIPS 204): TLS 1.3 only; Go 1.27+, OpenSSL 3.5+
 	MLDSA87                      // ML-DSA-87, post-quantum, the strongest parameter set: as MLDSA65
 	RSA4096                      // RSA 4096 bits, signing with SHA-384 (PKCS #1 v1.5): for legacy clients only
+	X25519                       // X25519, WireGuard's key: key agreement only, certified with IssueFor
 )
-
-var algorithmNames = map[Algorithm]string{
-	P256: "ECDSA P-256", P384: "ECDSA P-384", P521: "ECDSA P-521", Ed25519: "Ed25519",
-	MLDSA65: "ML-DSA-65", MLDSA87: "ML-DSA-87", RSA4096: "RSA-4096",
-}
 
 // String names the algorithm as openssl and most tools do: "ECDSA P-256",
 // "ECDSA P-384", "ECDSA P-521", "Ed25519", "ML-DSA-65", "ML-DSA-87",
-// "RSA-4096"; "unknown algorithm" for any other value. [ParseAlgorithm] reads
-// each of these back.
-func (a Algorithm) String() string {
-	if n, ok := algorithmNames[a]; ok {
-		return n
-	}
-	return "unknown algorithm"
-}
+// "RSA-4096", "X25519"; "unknown algorithm" for any other value.
+// [ParseAlgorithm] reads each of these back.
+func (a Algorithm) String() string { return pki.Algorithm(a).String() }
 
 // ParseAlgorithm reads an algorithm's name as a config file or a flag might
 // give it, in any case and with or without spaces, hyphens, underscores or
 // the word "ECDSA": "P256", "p-256" and "ECDSA P-256" are all [P256];
-// "Ed25519"; "MLDSA65" or "ML-DSA-65"; "RSA4096" or "RSA-4096"; and so on.
-// Any other name is an error that lists the names it takes.
+// "Ed25519"; "MLDSA65" or "ML-DSA-65"; "RSA4096" or "RSA-4096"; "X25519";
+// and so on. Any other name is an error that lists the names it takes.
 func ParseAlgorithm(name string) (Algorithm, error) {
-	norm := strings.NewReplacer("ecdsa", "", " ", "", "-", "", "_", "")
-	for a, s := range algorithmNames {
-		if norm.Replace(strings.ToLower(name)) == norm.Replace(strings.ToLower(s)) {
-			return a, nil
-		}
+	a, err := pki.ParseAlgorithm(name)
+	if err != nil {
+		return 0, fmt.Errorf("ca: %w", err)
 	}
-	return 0, fmt.Errorf("ca: no algorithm %q: P256, P384, P521, Ed25519, MLDSA65, MLDSA87 or RSA4096", name)
+	return Algorithm(a), nil
 }
 
 // Default lifetimes, used when [Valid] is not given. Years are counted as 365
@@ -183,9 +182,10 @@ type settings struct {
 
 // Key chooses the algorithm of the key that is made: by default P384 for a CA
 // (NewRoot, NewIntermediate), P256 for an end certificate (Issue) and for
-// NewKey. Sign and NewRequest make no key - the request's or the given key
-// is used - so they ignore it. An algorithm this package does not make is an
-// error from the function given it.
+// NewKey. Sign, IssueFor and NewRequest make no key - the request's or the
+// given key is used - so they ignore it. An algorithm this package does not
+// make is an error from the function given it, X25519 included: it cannot
+// sign, so an X25519 key is made elsewhere and certified with IssueFor.
 func Key(a Algorithm) Option { return func(s *settings) { s.alg = a } }
 
 // Valid sets how long a certificate or a CRL is valid, from the moment it is

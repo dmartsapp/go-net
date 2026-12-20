@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/dmartsapp/go-net/internal/pki"
 )
 
 // Authority is a CA - a root, or an intermediate - and its key: what signs
@@ -140,6 +142,51 @@ func (a *Authority) Issue(name string, opts ...Option) (*Cert, error) {
 		return nil, err
 	}
 	return &Cert{Leaf: cert, Chain: a.issuers(), Key: key}, nil
+}
+
+// IssueFor makes an end certificate for a public key made elsewhere that
+// cannot sign a certificate request: an X25519 key, WireGuard's
+// (*ecdh.PublicKey; wg's Key.ECDH gives one). It is for name - and the names
+// Also adds, such as the peer's tunnel address - valid CertLife (90 days, and
+// never beyond a's end); Valid, Also and Subject change that, other options
+// are ignored. The certificate's only key usage is keyAgreement, with no
+// extended key usage: it is not a TLS certificate. The returned Cert has no
+// Key: the private key stays with whoever made it.
+//
+// name may be an identity rather than a host name ("peer-a", "office
+// router"): it is then the common name only. With no proof of possession -
+// an X25519 key cannot sign a request - IssueFor certifies the key it is
+// handed: whoever hands it over has to be trusted, as with WireGuard's own
+// peer setup.
+//
+// A key that can sign is refused: certify it with Sign, from a request that
+// proves its holder has the key. A key this package does not accept is
+// ErrWeakKey. It is an error, too, when a name is malformed, when a name is
+// outside a's Permit limits, and when a is not a CA or has expired.
+func (a *Authority) IssueFor(name string, pub crypto.PublicKey, opts ...Option) (*Cert, error) {
+	alg, err := AlgorithmOf(pub)
+	if err != nil {
+		return nil, err
+	}
+	if alg != X25519 {
+		return nil, fmt.Errorf("ca: a %s key can sign: certify it with Sign, from a request that proves its holder has the key", alg)
+	}
+	s := options(opts)
+	s.server, s.client = false, false
+	all := append([]string{name}, s.also...)
+	if _, err := sortNames([]string{name}); err != nil {
+		all = s.also // an identity, not a name: the common name only
+	}
+	tmpl, err := leafTemplate(name, all, s, pub)
+	if err != nil {
+		return nil, err
+	}
+	tmpl.KeyUsage = x509.KeyUsageKeyAgreement
+	cert, err := a.sign(tmpl, pub)
+	if err != nil {
+		return nil, err
+	}
+	return &Cert{Leaf: cert, Chain: a.issuers()}, nil
 }
 
 // Sign signs a certificate request (PEM or DER, as NewRequest and openssl
@@ -343,7 +390,7 @@ func base(cn string, s settings, pub crypto.PublicKey, life time.Duration) (*x50
 	if err != nil {
 		return nil, err
 	}
-	id, err := keyID(pub)
+	id, err := pki.KeyID(pub)
 	if err != nil {
 		return nil, fmt.Errorf("ca: %w", err)
 	}
@@ -396,7 +443,7 @@ func (a *Authority) sign(tmpl *x509.Certificate, pub crypto.PublicKey) (*x509.Ce
 		}
 	}
 	tmpl.SignatureAlgorithm = signatureFor(a.Key)
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, a.Cert, pub, a.Key)
+	der, err := pki.CreateCertificate(tmpl, a.Cert, pub, a.Key) // x509's, and X25519 keys too
 	if err != nil {
 		return nil, fmt.Errorf("ca: %w", err)
 	}
@@ -410,47 +457,37 @@ func (a *Authority) sign(tmpl *x509.Certificate, pub crypto.PublicKey) (*x509.Ce
 	return cert, nil
 }
 
-// verify checks c's chain through a to the root.
+// verify checks c's chain through a to the root, as its receiver will.
 func (a *Authority) verify(c *x509.Certificate) error {
-	inter := x509.NewCertPool()
-	for _, x := range a.issuers() {
-		if x != a.Root() {
-			inter.AddCert(x)
-		}
-	}
-	_, err := c.Verify(x509.VerifyOptions{
-		Roots:         a.Pool(),
-		Intermediates: inter,
-		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
-	})
+	_, err := pki.Check(c, pki.Trust{Roots: a.Pool(), Intermediates: a.issuers()})
 	return err
 }
 
-// ErrRevoked is returned by Check for a certificate this CA revoked; match it
-// with errors.Is.
-var ErrRevoked = errors.New("ca: the certificate is revoked")
+// ErrRevoked is returned, wrapped, by Check for a certificate this CA
+// revoked; match it with errors.Is.
+var ErrRevoked = pki.ErrRevoked
+
+// ErrExpired is returned, wrapped, by Check for a certificate - or a CA above
+// it - that has expired or is not valid yet; match it with errors.Is.
+var ErrExpired = pki.ErrExpired
 
 // Check checks a certificate this CA (or one under it) issued: that it chains
 // to the root through this CA's chain and the intermediates in chain (any
 // between it and this CA), that it and every certificate above it is valid
-// now, that it is within every Permit on the way, and - if this CA signed it
-// directly - that it is not revoked (ErrRevoked). It does not check what the
-// certificate is for (server or client): any key usage passes.
+// now (ErrExpired), that it is within every Permit on the way, and - if this
+// CA signed it directly - that it is not revoked (ErrRevoked). It does not
+// check what the certificate is for (server or client): any key usage passes.
+// It is the check the certificate's receivers make, with this CA's own
+// revocations in place of a published CRL.
 //
 // A server that takes client certificates from this CA can call it from
 // tls.Config's VerifyPeerCertificate, to refuse revoked clients.
 func (a *Authority) Check(c *x509.Certificate, chain ...*x509.Certificate) error {
-	inter := x509.NewCertPool()
-	for _, x := range append(chain, a.issuers()...) {
-		if x != a.Root() {
-			inter.AddCert(x)
-		}
-	}
-	if _, err := c.Verify(x509.VerifyOptions{Roots: a.Pool(), Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
+	if _, err := pki.Check(c, pki.Trust{Roots: a.Pool(), Intermediates: append(chain, a.issuers()...)}); err != nil {
 		return fmt.Errorf("ca: %w", err)
 	}
 	if c.CheckSignatureFrom(a.Cert) == nil && a.IsRevoked(c.SerialNumber) {
-		return ErrRevoked
+		return fmt.Errorf("ca: %w: %q (serial %x)", ErrRevoked, c.Subject.CommonName, c.SerialNumber)
 	}
 	return nil
 }

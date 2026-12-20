@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/dmartsapp/go-net/addr v0.3.1
 	github.com/dmartsapp/go-net/iface v0.3.2
+	github.com/dmartsapp/go-net/internal/pki v0.1.0
 	github.com/dmartsapp/go-net/netlink v0.3.0
 	github.com/dmartsapp/go-net/route v0.3.0
 )
@@ -20,6 +21,7 @@ require (
 replace (
 	github.com/dmartsapp/go-net/addr => ../addr
 	github.com/dmartsapp/go-net/iface => ../iface
+	github.com/dmartsapp/go-net/internal/pki => ../internal/pki
 	github.com/dmartsapp/go-net/netlink => ../netlink
 	github.com/dmartsapp/go-net/route => ../route
 )

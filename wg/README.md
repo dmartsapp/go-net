@@ -12,7 +12,8 @@ Only the keys and peers are WireGuard's own (its generic netlink family, through
 
 | Function | Needs | Linux | elsewhere |
 |---|---|---|---|
-| `NewKey`, `NewPresharedKey`, `ParseKey`, `Key.Public`, `Key.String` | any user | ✓ | ✓ |
+| `NewKey`, `NewPresharedKey`, `ParseKey`, `Key.Public`, `Key.String`, `Key.ECDH` | any user | ✓ | ✓ |
+| `CheckCert` | any user | ✓ | ✓ |
 | `AddAsRoot`, `DeleteAsRoot` | root | ✓ (Linux 5.6+, or the wireguard module) | unsupported |
 | `SetPeerAsRoot`, `RemovePeerAsRoot` | root | ✓ | unsupported |
 | `ShowAsRoot` | root (the kernel shows WireGuard devices to root only) | ✓ | unsupported |
@@ -55,6 +56,24 @@ A reaches 10.9.0.2 and 192.168.20.0/24 through the tunnel (B forwards what goes 
 - **`Allow`** gives the networks the peer may send from - and so those sent to it. It replaces what the peer had, and routes each one through the device; a network the peer no longer has loses its route. A network already routed through another interface is refused, with nothing changed: the tunnel would take that route's place. A default route (`0.0.0.0/0`) is allowed but gets no route - it would take the tunnel's own packets. **`NoRoutes`** leaves the routing table alone.
 - **`SetPeerAsRoot`** sets what its options give and leaves the rest: call it again to change a peer.
 - **`RemovePeerAsRoot`** removes the peer and the routes to its networks; **`DeleteAsRoot`** the device, with its addresses and routes.
+
+## Peers from certificates
+
+WireGuard trusts whatever key it is given, and a key never expires. With a certificate from a CA - [ca](../ca)'s `IssueFor` makes one for a WireGuard key - a peer's key is tied to a name and a tunnel address, runs out, and can be revoked, and each machine trusts one root instead of every peer's key.
+
+```go
+roots := x509.NewCertPool()
+roots.AddCert(root)                                    // the CA's root certificate
+p, err := wg.CheckCert(peerCert, roots,
+	wg.Intermediates(issuing),                         // sent with the peer's certificate
+	wg.CRL(crl))                                       // the issuer's published CRL (x509.ParseRevocationList)
+// errors.Is(err, wg.ErrRevoked), wg.ErrExpired, wg.ErrStaleCRL
+err = wg.SetPeerAsRoot("wg0", p.Key, wg.Endpoint("site-b.example.com:51820"), wg.Allow(p.Allowed...))
+```
+
+`CheckCert` checks the chain, the dates of the certificate and every CA above it, and the CRLs given (a CRL past its next update is refused, as it cannot say the certificate is not revoked). It needs no privileges and works on every system. `p.Allowed` holds the certificate's addresses, each as a /32 or /128; networks behind the peer are not in a certificate, so add them to `Allow` yourself. `p.Expires` is when the certificate ends.
+
+A peer already set stays set: check again before `Expires` and when a new CRL is published, and take out a peer that fails (`RemovePeerAsRoot`). The check is the one [ca](../ca) uses on what it issues, from the same code.
 
 ## What the kernel has
 

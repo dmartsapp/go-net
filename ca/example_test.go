@@ -1,6 +1,8 @@
 package ca_test
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -107,6 +109,34 @@ func ExampleAuthority_Issue() {
 	// Output:
 	// db.example.test [db.example.test db] [10.0.0.5]
 	// true 1
+}
+
+// A WireGuard peer's public key, certified: the peer made its key and sends
+// only the public half. wg.Key's ECDH method gives the *ecdh.PublicKey; here
+// crypto/ecdh makes one. A peer that checks the certificate with wg.CheckCert
+// takes the key and the tunnel address from it.
+func ExampleAuthority_IssueFor() {
+	root, err := ca.NewRoot("wg root", ca.Permit("10.9.0.0/16"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	peerKey, err := ecdh.X25519().GenerateKey(rand.Reader) // on the peer: wg.NewKey
+	if err != nil {
+		log.Fatal(err)
+	}
+	cert, err := root.IssueFor("peer-a", peerKey.PublicKey(), ca.Also("10.9.0.2"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(cert.Leaf.Subject.CommonName, cert.Leaf.IPAddresses)
+	fmt.Println("key agreement only:", cert.Leaf.KeyUsage == x509.KeyUsageKeyAgreement)
+	fmt.Println("private key here:", cert.Key != nil)
+	fmt.Println("checks:", root.Check(cert.Leaf) == nil)
+	// Output:
+	// peer-a [10.9.0.2]
+	// key agreement only: true
+	// private key here: false
+	// checks: true
 }
 
 func ExampleAuthority_Sign() {

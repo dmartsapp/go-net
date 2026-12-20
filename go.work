@@ -9,6 +9,7 @@ use (
 	./ca
 	./dns
 	./examples
+	./internal/pki
 	./iface
 	./ipvs
 	./multipath
