@@ -424,3 +424,145 @@ func TestExpiredInChain(t *testing.T) {
 		t.Errorf("expired leaf, no chain: %v", err)
 	}
 }
+
+// both runs a check through Authority.CheckCert and the package CheckCert.
+func both(root *Authority, c *Cert, opts ...CheckOption) map[string]error {
+	return map[string]error{
+		"Authority.CheckCert": root.CheckCert(c, opts...),
+		"CheckCert":           CheckCert(c.Leaf, root.Pool(), append([]CheckOption{Intermediates(c.Chain...)}, opts...)...),
+	}
+}
+
+func isUsage(err error) bool {
+	var invalid x509.CertificateInvalidError
+	return errors.As(err, &invalid) && invalid.Reason == x509.IncompatibleUsage
+}
+
+func TestUsage(t *testing.T) {
+	p := newPKI3(t)
+	server := must(p.inter.Issue("api.test", ServerOnly))
+	client := must(p.inter.Issue("client-a", ClientOnly))
+	dual := p.leaf // Issue's default: both
+
+	cases := []struct {
+		name string
+		c    *Cert
+		uses []x509.ExtKeyUsage
+		ok   bool
+	}{
+		{"server as server", server, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, true},
+		{"server as client", server, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, false},
+		{"client as client", client, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, true},
+		{"client as server", client, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, false},
+		{"both as server and client", dual, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}, true},
+		{"server as server and client", server, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}, false},
+		{"both for code signing", dual, []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning}, false},
+		{"no Usage: anything", client, nil, true},
+	}
+	for _, tc := range cases {
+		for fn, err := range both(p.root, tc.c, Usage(tc.uses...)) {
+			if tc.ok && err != nil {
+				t.Errorf("%s, %s: %v", tc.name, fn, err)
+			}
+			if !tc.ok && (!isUsage(err) || !strings.Contains(err.Error(), " is not for ")) {
+				t.Errorf("%s, %s: %v, want an incompatible-usage error", tc.name, fn, err)
+			}
+		}
+	}
+	// Uses add up across options.
+	if err := p.root.CheckCert(server, Usage(x509.ExtKeyUsageServerAuth), Usage(x509.ExtKeyUsageClientAuth)); !isUsage(err) {
+		t.Errorf("uses in two options: %v", err)
+	}
+
+	// A certificate that lists no use may be used for anything.
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(5150), Subject: pkix.Name{CommonName: "no-uses.test"}, DNSNames: []string{"no-uses.test"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+	}, p.inter.Cert, must(NewKey()).Public(), p.inter.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	none := &Cert{Leaf: must(x509.ParseCertificate(der)), Chain: p.leaf.Chain}
+	for fn, err := range both(p.root, none, Usage(x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageCodeSigning)) {
+		if err != nil {
+			t.Errorf("no uses listed, %s: %v", fn, err)
+		}
+	}
+
+	// A CA that lists uses limits what is under it, as in Go's TLS.
+	key := must(NewKey())
+	der, err = x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(5151), Subject: pkix.Name{CommonName: "clients-only CA"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}, p.root.Cert, key.Public(), p.root.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited := &Authority{Cert: must(x509.ParseCertificate(der)), Key: key, Chain: []*x509.Certificate{p.root.Cert}}
+	under := must(limited.Issue("srv.test")) // lists both uses itself
+	for fn, err := range both(p.root, under, Usage(x509.ExtKeyUsageServerAuth)) {
+		if !isUsage(err) {
+			t.Errorf("server use under a clients-only CA, %s: %v", fn, err)
+		}
+	}
+	for fn, err := range both(p.root, under, Usage(x509.ExtKeyUsageClientAuth)) {
+		if err != nil {
+			t.Errorf("client use under a clients-only CA, %s: %v", fn, err)
+		}
+	}
+
+	// The first problem wins: revocation before use.
+	_ = p.root.Revoke(p.inter.Cert.SerialNumber)
+	if err := p.root.CheckCert(server, Usage(x509.ExtKeyUsageClientAuth)); !errors.Is(err, ErrRevoked) {
+		t.Errorf("revoked and the wrong use: %v", err)
+	}
+}
+
+func TestHost(t *testing.T) {
+	p := newPKI3(t)
+	c := must(p.inter.Issue("api.dmarts.app", Also("www.dmarts.app", "127.0.0.1", "::1"), Subject(pkix.Name{CommonName: "farhan"})))
+	wild := must(p.inter.Issue("*.dmarts.app"))
+
+	isHost := func(err error) bool {
+		var h x509.HostnameError
+		return errors.As(err, &h)
+	}
+	for _, tc := range []struct {
+		c     *Cert
+		hosts []string
+		ok    bool
+	}{
+		{c, []string{"api.dmarts.app"}, true},
+		{c, []string{"API.dmarts.app."}, true}, // case and a trailing dot, as Go's TLS
+		{c, []string{"www.dmarts.app", "127.0.0.1", "::1"}, true},
+		{c, []string{"api.dmarts.app", "other.dmarts.app"}, false}, // every host must match
+		{c, []string{"10.0.0.1"}, false},
+		{c, []string{"farhan"}, false}, // the common name is not a host
+		{wild, []string{"api.dmarts.app"}, true},
+		{wild, []string{"dmarts.app"}, false},
+		{wild, []string{"a.b.dmarts.app"}, false}, // a wildcard is one label
+	} {
+		opts := []CheckOption{}
+		for _, h := range tc.hosts {
+			opts = append(opts, Host(h))
+		}
+		for fn, err := range both(p.root, tc.c, opts...) {
+			if tc.ok && err != nil {
+				t.Errorf("%s for %v, %s: %v", tc.c.Leaf.Subject.CommonName, tc.hosts, fn, err)
+			}
+			if !tc.ok && (!isHost(err) || !strings.Contains(err.Error(), "is not for host")) {
+				t.Errorf("%s for %v, %s: %v, want a host error", tc.c.Leaf.Subject.CommonName, tc.hosts, fn, err)
+			}
+		}
+	}
+	if err := p.root.CheckCert(c, Host("")); err == nil || !strings.Contains(err.Error(), "empty") {
+		t.Errorf("empty host: %v", err)
+	}
+	// Use before host.
+	server := must(p.inter.Issue("api.dmarts.app", ServerOnly))
+	if err := p.root.CheckCert(server, Usage(x509.ExtKeyUsageClientAuth), Host("elsewhere.test")); !isUsage(err) {
+		t.Errorf("wrong use and wrong host: %v", err)
+	}
+}

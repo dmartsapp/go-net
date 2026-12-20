@@ -870,3 +870,29 @@ func ExampleAuthority_CheckCert_incompleteChain() {
 	// ca: the chain to the root is incomplete: "api.example.test" was issued by "example issuing CA", whose certificate was not given - give the certificate's chain
 	// <nil>
 }
+
+func ExampleUsage() {
+	root, _ := ca.NewRoot("example root CA")
+	c, _ := root.Issue("laptop-17.example.test", ca.ClientOnly)
+
+	fmt.Println(root.CheckCert(c, ca.Usage(x509.ExtKeyUsageClientAuth)))
+	err := root.CheckCert(c, ca.Usage(x509.ExtKeyUsageServerAuth))
+	var invalid x509.CertificateInvalidError
+	fmt.Println(errors.As(err, &invalid) && invalid.Reason == x509.IncompatibleUsage)
+	// Output:
+	// <nil>
+	// true
+}
+
+func ExampleHost() {
+	root, _ := ca.NewRoot("example root CA")
+	c, _ := root.Issue("api.example.test", ca.Also("127.0.0.1"))
+
+	fmt.Println(root.CheckCert(c, ca.Host("api.example.test"), ca.Host("127.0.0.1")))
+	err := root.CheckCert(c, ca.Host("www.example.test"))
+	var wrong x509.HostnameError
+	fmt.Println(errors.As(err, &wrong))
+	// Output:
+	// <nil>
+	// true
+}

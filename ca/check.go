@@ -89,12 +89,92 @@ func ParseCRL(b []byte) (*x509.RevocationList, error) {
 	return l, nil
 }
 
-// CheckOption adds to what CheckCert checks against: the intermediates
-// between the roots and the certificate, and the issuers' revocation lists.
+// CheckOption adds to what CheckCert and Authority.CheckCert check: the
+// intermediates between the roots and the certificate, the issuers'
+// revocation lists, and what the certificate must be for - its uses and the
+// hosts it names.
 type CheckOption func(*checkSettings)
 
 type checkSettings struct {
 	trust pki.Trust
+	uses  []x509.ExtKeyUsage
+	hosts []string
+}
+
+// Usage requires the certificate to be usable for each use given - TLS
+// server or client authentication, code signing, ... - by its extended key
+// usages and those of every CA above it, as Go's TLS decides it: a CA that
+// lists uses limits what is under it, and a certificate that lists none may
+// be used for anything. go-net/ca's ServerOnly and ClientOnly certificates
+// list one use; others list both. Without Usage any use passes.
+//
+// A certificate that is not for a use is refused with an error that wraps
+// Go's x509.CertificateInvalidError, its Reason x509.IncompatibleUsage:
+// match it with errors.As. Uses add up when given more than once.
+func Usage(uses ...x509.ExtKeyUsage) CheckOption {
+	return func(s *checkSettings) { s.uses = append(s.uses, uses...) }
+}
+
+// Host requires the certificate to be for that host: a DNS name (matched by
+// its DNS names, wildcards included) or an IP address (by its IP addresses),
+// as a TLS client checks the server it dialled. The common name is not
+// looked at, as Go's TLS has not since Go 1.15: Host is for hosts, not for
+// checking who a client certificate names (its Subject).
+//
+// A certificate for another host is refused with an error that wraps Go's
+// x509.HostnameError: match it with errors.As. Given more than once, the
+// certificate must be for every host given.
+func Host(name string) CheckOption {
+	return func(s *checkSettings) { s.hosts = append(s.hosts, name) }
+}
+
+// usesAndHosts checks c - already checked to chain to roots through inter -
+// for every use and host in s, stopping at the first it is not for.
+func (s checkSettings) usesAndHosts(c *x509.Certificate, roots *x509.CertPool, inter []*x509.Certificate) error {
+	if len(s.uses) > 0 {
+		pool := x509.NewCertPool()
+		for _, x := range inter {
+			pool.AddCert(x)
+		}
+		for _, u := range s.uses {
+			// Go's own rule, along the chain: the chain is built again with
+			// this use required.
+			_, err := c.Verify(x509.VerifyOptions{Roots: roots, Intermediates: pool, KeyUsages: []x509.ExtKeyUsage{u}})
+			if err != nil {
+				return fmt.Errorf("ca: %s is not for %s: %w", certName(c), useName(u), err)
+			}
+		}
+	}
+	for _, h := range s.hosts {
+		if h == "" {
+			return errors.New("ca: Host was given an empty name")
+		}
+		if err := c.VerifyHostname(h); err != nil {
+			return fmt.Errorf("ca: %s is not for host %q: %w", certName(c), h, err)
+		}
+	}
+	return nil
+}
+
+// useName is how errors name an extended key usage.
+func useName(u x509.ExtKeyUsage) string {
+	switch u {
+	case x509.ExtKeyUsageAny:
+		return "any use"
+	case x509.ExtKeyUsageServerAuth:
+		return "TLS server authentication"
+	case x509.ExtKeyUsageClientAuth:
+		return "TLS client authentication"
+	case x509.ExtKeyUsageCodeSigning:
+		return "code signing"
+	case x509.ExtKeyUsageEmailProtection:
+		return "email protection"
+	case x509.ExtKeyUsageTimeStamping:
+		return "time stamping"
+	case x509.ExtKeyUsageOCSPSigning:
+		return "OCSP signing"
+	}
+	return fmt.Sprintf("extended key usage %d", u)
 }
 
 // Intermediates are the CAs between a root and the certificate - what its
@@ -121,8 +201,9 @@ func CRL(lists ...*x509.RevocationList) CheckOption {
 // it and every CA above it must be valid now (ErrExpired), none of them may
 // be on a list given with CRL (ErrRevoked), and those lists must be current
 // (ErrStaleCRL). Without the intermediates it needs, it is refused with
-// ErrIncompleteChain. Any key usage passes: what the certificate is for is the
-// caller's to check.
+// ErrIncompleteChain. Usage and Host check what it is for: without them,
+// any use and any name pass. It stops at the first problem, in this order:
+// the chain, the dates, the revocations, the uses, the hosts.
 //
 // Authority.CheckCert is the same check made by the CA, with its own
 // revocations; go-net/wg's CheckCert makes it for a WireGuard peer. For a
@@ -143,7 +224,7 @@ func CheckCert(cert *x509.Certificate, roots *x509.CertPool, opts ...CheckOption
 	if _, err := pki.Check(cert, s.trust); err != nil {
 		return fmt.Errorf("ca: %w", incomplete(err, cert, s.trust.Intermediates))
 	}
-	return nil
+	return s.usesAndHosts(cert, roots, s.trust.Intermediates)
 }
 
 // Revocations are the CRLs one side of a TLS connection checks the other

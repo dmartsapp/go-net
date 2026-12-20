@@ -477,8 +477,8 @@ var ErrExpired = pki.ErrExpired
 // now (ErrExpired), that it is within every Permit on the way, and that
 // neither it nor any CA between it and this CA is one this CA revoked
 // (ErrRevoked): revoking an intermediate refuses everything under it. It does
-// not check what the certificate is for (server or client): any key usage
-// passes. It is the check the certificate's receivers make, with this CA's
+// not check what the certificate is for (server or client) or which host it
+// names: CheckCert with Usage and Host does. It is the check the certificate's receivers make, with this CA's
 // own revocations in place of a published CRL.
 //
 // Only this CA's revocations are known to it: a certificate an intermediate
@@ -488,7 +488,7 @@ var ErrExpired = pki.ErrExpired
 // A TLS side that has the CRLs but not the CA refuses revoked peers with
 // Revocations.
 func (a *Authority) Check(c *x509.Certificate, chain ...*x509.Certificate) error {
-	return a.check(c, chain, nil)
+	return a.check(c, chain, checkSettings{})
 }
 
 // CheckCert is Check for a whole Cert: the certificate, through the chain it
@@ -499,7 +499,11 @@ func (a *Authority) Check(c *x509.Certificate, chain ...*x509.Certificate) error
 // intermediate revoked, which this CA cannot know. A stale list is refused
 // (ErrStaleCRL). Intermediates adds CAs the Cert does not carry, as for one
 // loaded from a file that holds the certificate alone; without them, such a
-// Cert is refused with ErrIncompleteChain.
+// Cert is refused with ErrIncompleteChain. Usage and Host check what the
+// certificate is for: without them, any use and any name pass.
+//
+// It stops at the first problem, in this order: the chain, the dates, the
+// revocations, the uses, the hosts.
 //
 // Taking the holder's chain is safe: every certificate in it must be signed
 // by the next, up to this CA's root, so a forged or swapped intermediate is
@@ -516,17 +520,18 @@ func (a *Authority) CheckCert(c *Cert, opts ...CheckOption) error {
 		}
 	}
 	chain := append(append([]*x509.Certificate(nil), c.Chain...), s.trust.Intermediates...)
-	return a.check(c.Leaf, chain, s.trust.CRLs)
+	return a.check(c.Leaf, chain, s)
 }
 
 // check is Check and CheckCert: c through chain to this CA's root, with
-// this CA's revocations and the lists given.
-func (a *Authority) check(c *x509.Certificate, chain []*x509.Certificate, crls []*x509.RevocationList) error {
+// this CA's revocations, then the lists, uses and hosts in s.
+func (a *Authority) check(c *x509.Certificate, chain []*x509.Certificate, s checkSettings) error {
 	if c == nil {
 		return errors.New("ca: no certificate")
 	}
 	inter := append(append([]*x509.Certificate(nil), chain...), a.issuers()...)
-	path, err := pki.Check(c, pki.Trust{Roots: a.Pool(), Intermediates: inter, CRLs: crls})
+	roots := a.Pool()
+	path, err := pki.Check(c, pki.Trust{Roots: roots, Intermediates: inter, CRLs: s.trust.CRLs})
 	if err != nil {
 		return fmt.Errorf("ca: %w", incomplete(err, c, inter))
 	}
@@ -536,7 +541,7 @@ func (a *Authority) check(c *x509.Certificate, chain []*x509.Certificate, crls [
 			return fmt.Errorf("ca: %w: %q (serial %x)", ErrRevoked, x.Subject.CommonName, x.SerialNumber)
 		}
 	}
-	return nil
+	return s.usesAndHosts(c, roots, inter)
 }
 
 // Revoke revokes the certificate with that serial number (x509.Certificate's

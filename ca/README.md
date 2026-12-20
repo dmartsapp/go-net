@@ -175,7 +175,12 @@ A CA knows only its own revocations: one made by an intermediate under it, or by
 ```go
 err = root.CheckCert(cert)                    // the chain, the dates, the root's own revocations at every level
 err = root.CheckCert(cert, ca.CRL(issuingList)) // and the certificates the issuing CA revoked
+err = root.CheckCert(cert,
+	ca.Usage(x509.ExtKeyUsageServerAuth),         // it may be a TLS server's
+	ca.Host("api.example.test"))                  // for this host
 ```
+
+`Usage` and `Host` work on both `CheckCert`s, the CA's and the receiver's. Without them, any use and any name pass.
 
 | | |
 | --- | --- |
@@ -184,6 +189,10 @@ err = root.CheckCert(cert, ca.CRL(issuingList)) // and the certificates the issu
 | a list given is past its next update | `ErrStaleCRL` |
 | the chain stops short of the root (a `.crt` holding the certificate alone) | `ErrIncompleteChain`, naming the certificate and its missing issuer: give the chain, or `ca.Intermediates(...)` |
 | from another root | Go's `x509.UnknownAuthorityError` |
+| not for a use given with `Usage` | Go's `x509.CertificateInvalidError`, `Reason` `x509.IncompatibleUsage` (`errors.As`). A CA that lists uses limits what is under it, and a certificate that lists none may be used for anything - Go's TLS rule |
+| not for a host given with `Host` | Go's `x509.HostnameError` (`errors.As`). DNS names (wildcards are one label) and IP addresses; never the common name, as Go's TLS. Every host given must match |
+
+Checks stop at the first problem, in that order: the chain, the dates, the revocations, the uses, the hosts.
 
 Taking the holder's chain is safe: every certificate in it must be signed by the next, up to the root, so a forged or swapped intermediate is refused. `Check(leaf, chain...)` stays for TLS, where a peer's certificates are a `[]*x509.Certificate`.
 
