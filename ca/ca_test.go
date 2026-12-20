@@ -347,8 +347,11 @@ func TestRevokeCRLSaveLoad(t *testing.T) {
 		t.Errorf("CRL: %+v", rl)
 	}
 
-	// A key saved over an older, open file is still its owner's only.
-	if err := os.WriteFile(filepath.Join(dir, "ca.key"), []byte("old"), 0o644); err != nil {
+	// A key saved over an older, open file is still its owner's only. (The
+	// same key: Save does not replace another, see TestSaveGuards.)
+	_, ikey, _ := inter.PEM()
+	if err := os.WriteFile(filepath.Join(dir, "ca.key"), ikey, 0o644); err != nil { //nolint:gosec // G306: the test's point is a file open to others
+
 		t.Fatal(err)
 	}
 	if err := inter.Save(dir); err != nil {
@@ -387,10 +390,10 @@ func TestRevokeCRLSaveLoad(t *testing.T) {
 	}
 
 	// End certificates.
-	if err := a.Save(dir, "a"); err != nil {
+	if err := a.Save(dir, Names("a.crt", "a.key")); err != nil {
 		t.Fatal(err)
 	}
-	ca := must(LoadCert(dir, "a"))
+	ca := must(LoadCert(dir, Names("a.crt", "a.key")))
 	if !ca.Leaf.Equal(a.Leaf) || ca.Key == nil || len(ca.Chain) != 2 {
 		t.Error("LoadCert")
 	}

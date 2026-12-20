@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"math/big"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -623,40 +622,57 @@ func (a *Authority) PEM() (cert, key []byte, err error) {
 	return CertPEM(a.issuers()...), key, err
 }
 
-// The files Save writes and Load reads.
-const (
-	certFile = "ca.crt"
-	keyFile  = "ca.key"
-	crlFile  = "crl.pem"
-)
-
-// Save writes the CA to dir, making dir (readable by its owner only) if it
-// is missing and replacing the files if they are there:
+// Save writes the CA to dir, making the folders (readable by their owner
+// only) if they are missing:
 //
 //	ca.crt   the CA's certificate, then its issuers up to the root (mode 0644)
 //	ca.key   its key, unencrypted PKCS#8 (mode 0600, set before the key is written)
 //	crl.pem  a new CRL, once anything is revoked or a CRL was made (mode 0644)
 //
-// crl.pem is how the revocations are kept: Load reads them back from it.
-// Writing it makes a new CRL, with the next number. openssl reads all three.
-// The key is not encrypted: keep dir somewhere only the CA's owner can read.
-func (a *Authority) Save(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("ca: %w", err)
+// Names and CRLFile change the names, for another tool's layout or for two
+// CAs in one directory. crl.pem is how the revocations are kept: Load reads
+// them back from it. Writing it makes a new CRL, with the next number.
+// openssl reads all three. The key is not encrypted: keep it somewhere only
+// the CA's owner can read.
+//
+// Save replaces only what is this CA's: before anything is written, it
+// refuses when the certificate file holds a certificate for other names (a
+// renewal, the same names, is replaced), when the key file holds another key
+// with no certificate beside it, and when the CRL file is another CA's -
+// give Names or CRLFile then.
+func (a *Authority) Save(dir string, opts ...FileOption) error {
+	f, err := fileNames(dir, certFile, keyFile, opts)
+	if err != nil {
+		return err
+	}
+	if f.key == "" {
+		return errors.New("ca: a CA needs its key file: Names gave none")
 	}
 	cert, key, err := a.PEM()
 	if err != nil {
 		return err
 	}
-	if err := writeFile(filepath.Join(dir, keyFile), key, 0o600); err != nil {
+	if err := mayWrite(f.cert, f.key, a.Cert, a.Key); err != nil {
 		return err
 	}
-	if err := writeFile(filepath.Join(dir, certFile), cert, 0o644); err != nil {
+	if err := mayWriteCRL(f.crl, a.Cert); err != nil {
 		return err
 	}
 	a.mu.Lock()
 	has := len(a.revoked) > 0 || a.crlNumber > 0
 	a.mu.Unlock()
+	if !has {
+		f.crl = ""
+	}
+	if err := makeDirs(f.cert, f.key, f.crl); err != nil {
+		return err
+	}
+	if err := writeFile(f.key, key, 0o600); err != nil {
+		return err
+	}
+	if err := writeFile(f.cert, cert, 0o644); err != nil {
+		return err
+	}
 	if !has {
 		return nil
 	}
@@ -664,29 +680,39 @@ func (a *Authority) Save(dir string) error {
 	if err != nil {
 		return err
 	}
-	if err := writeFile(filepath.Join(dir, crlFile), crl, 0o644); err != nil {
-		return err
-	}
-	return nil
+	return writeFile(f.crl, crl, 0o644)
 }
 
 // Load reads a CA Save wrote - or any directory with a ca.crt (the CA's
 // certificate first, then its issuers, up to the root) and a ca.key (PKCS#8,
 // or the older EC and RSA forms openssl writes, unencrypted), openssl's own
-// CA included. If dir has a crl.pem signed by this CA, the revocations and
-// the CRL number in it are read back too.
+// CA included. Names reads other files: mkcert's, for one, are
+// Names("rootCA.pem", "rootCA-key.pem"), and openssl's demoCA's
+// Names("cacert.pem", "private/cakey.pem"). If there is a crl.pem (or the
+// file CRLFile names), the revocations and the CRL number in it are read
+// back too; with none, the CA has revoked nothing. A CA that did revoke
+// certificates, loaded without its CRL, forgets them: nothing in the other
+// files says a list exists.
 //
-// It is an error when either file is missing or unreadable, when the key is
-// not the certificate's, when the certificate is not a CA's, when the key is
-// one this package does not accept, and when crl.pem is there but is not
-// this CA's. It does not check that the CA is still valid: making a
-// certificate with an expired CA is the error.
-func Load(dir string) (*Authority, error) {
-	cb, err := os.ReadFile(filepath.Join(dir, certFile)) //nolint:gosec // G304: the caller's directory, and a name of our own
+// It is an error when the certificate or the key is missing or unreadable,
+// when the key is not the certificate's, when the certificate is not a
+// CA's (LoadCert reads an end certificate), when the key is one this
+// package does not accept, and when the CRL is there but is not this CA's.
+// It does not check that the CA is still valid: making a certificate with
+// an expired CA is the error.
+func Load(dir string, opts ...FileOption) (*Authority, error) {
+	f, err := fileNames(dir, certFile, keyFile, opts)
+	if err != nil {
+		return nil, err
+	}
+	if f.key == "" {
+		return nil, errors.New("ca: a CA needs its key file: Names gave none")
+	}
+	cb, err := os.ReadFile(f.cert) //nolint:gosec // G304: the file the caller names
 	if err != nil {
 		return nil, fmt.Errorf("ca: %w", err)
 	}
-	kb, err := os.ReadFile(filepath.Join(dir, keyFile)) //nolint:gosec // G304: the caller's directory, and a name of our own
+	kb, err := os.ReadFile(f.key) //nolint:gosec // G304: the file the caller names
 	if err != nil {
 		return nil, fmt.Errorf("ca: %w", err)
 	}
@@ -698,30 +724,27 @@ func Load(dir string) (*Authority, error) {
 	if err != nil {
 		return nil, err
 	}
-	pub, ok := certs[0].PublicKey.(interface{ Equal(crypto.PublicKey) bool })
-	if !ok || !pub.Equal(key.Public()) {
-		return nil, fmt.Errorf("ca: %s and %s are not a pair", certFile, keyFile)
+	if !samePublic(certs[0].PublicKey, key.Public()) {
+		return nil, fmt.Errorf("ca: %s and %s are not a pair", f.cert, f.key)
 	}
 	if !certs[0].IsCA {
-		return nil, fmt.Errorf("ca: %s is not a CA's certificate", certFile)
+		return nil, fmt.Errorf("ca: %s is not a CA's certificate: LoadCert reads an end certificate", f.cert)
 	}
 	a := &Authority{Cert: certs[0], Key: key, Chain: certs[1:]}
-	if b, err := os.ReadFile(filepath.Join(dir, crlFile)); err == nil { //nolint:gosec // G304: the caller's directory, and a name of our own
-		block, _ := pem.Decode(b)
-		if block == nil {
-			return nil, fmt.Errorf("ca: %s holds no CRL", crlFile)
-		}
-		crl, err := x509.ParseRevocationList(block.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("ca: %s: %w", crlFile, err)
-		}
-		if err := crl.CheckSignatureFrom(a.Cert); err != nil {
-			return nil, fmt.Errorf("ca: %s is not this CA's: %w", crlFile, err)
-		}
-		a.revoked = crl.RevokedCertificateEntries
-		if crl.Number != nil {
-			a.crlNumber = crl.Number.Int64()
-		}
+	b, err := os.ReadFile(f.crl) //nolint:gosec // G304: the file the caller names
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return a, nil
+	case err != nil:
+		return nil, fmt.Errorf("ca: %w", err)
+	}
+	crl, err := readCRL(f.crl, b, a.Cert)
+	if err != nil {
+		return nil, err
+	}
+	a.revoked = crl.RevokedCertificateEntries
+	if crl.Number != nil {
+		a.crlNumber = crl.Number.Int64()
 	}
 	return a, nil
 }

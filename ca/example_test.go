@@ -310,9 +310,23 @@ func ExampleLoad() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := c.Save("/etc/pki/certs", "api"); err != nil {
+	if err := c.Save("/etc/pki/certs", ca.Names("api.crt", "api.key")); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func ExampleLoad_otherTools() {
+	// mkcert's root CA
+	mk, err := ca.Load("/home/me/.local/share/mkcert", ca.Names("rootCA.pem", "rootCA-key.pem"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	// openssl's demoCA, its revocations included
+	demo, err := ca.Load("demoCA", ca.Names("cacert.pem", "private/cakey.pem"), ca.CRLFile("crl.pem"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(mk.Cert.Subject.CommonName, demo.Cert.Subject.CommonName)
 }
 
 func ExampleCert() {
@@ -420,21 +434,95 @@ func ExampleCert_Save() {
 	c, _ := root.Issue("api.example.test")
 	dir, _ := os.MkdirTemp("", "certs")
 	defer func() { _ = os.RemoveAll(dir) }()
-	if err := c.Save(dir, "api"); err != nil { // api.crt, api.key (0600)
+	if err := c.Save(dir); err != nil { // cert.crt, cert.key (0600)
 		log.Fatal(err)
 	}
-	again, err := ca.LoadCert(dir, "api")
+	again, err := ca.LoadCert(dir)
 	fmt.Println(again.Leaf.Equal(c.Leaf), err)
-	// Output: true <nil>
+
+	// A second certificate in the same directory needs its own names:
+	// Save does not replace another certificate's files.
+	web, _ := root.Issue("web.example.test")
+	fmt.Println(web.Save(dir) != nil, web.Save(dir, ca.Names("web.crt", "web.key")))
+	// Output:
+	// true <nil>
+	// true <nil>
 }
 
 func ExampleLoadCert() {
-	c, err := ca.LoadCert("/etc/pki/certs", "api") // api.crt and api.key
+	// cfssl's names: web.pem and web-key.pem
+	c, err := ca.LoadCert("/etc/pki/certs", ca.Names("web.pem", "web-key.pem"))
 	if err != nil {
 		log.Fatal(err)
 	}
 	if time.Until(c.Leaf.NotAfter) < 14*24*time.Hour {
 		fmt.Println("renew it")
+	}
+}
+
+func ExampleNames() {
+	dir, _ := os.MkdirTemp("", "pki")
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	root, _ := ca.NewRoot("example root CA")
+	if err := root.Save(dir, ca.Names("rootCA.crt", "rootCA.key")); err != nil {
+		log.Fatal(err)
+	}
+	again, err := ca.Load(dir, ca.Names("rootCA.crt", "rootCA.key"))
+	fmt.Println(again.Cert.Equal(root.Cert), err)
+
+	// A certificate in one tree and its key in another: absolute names
+	// leave the directory out.
+	c, _ := root.Issue("api.example.test")
+	certs, keys := filepath.Join(dir, "certs"), filepath.Join(dir, "private")
+	if err := c.Save("", ca.Names(filepath.Join(certs, "api.pem"), filepath.Join(keys, "api.key"))); err != nil {
+		log.Fatal(err)
+	}
+	// Only the certificate: a client checking it needs no key.
+	only, err := ca.LoadCert(certs, ca.Names("api.pem", ""))
+	fmt.Println(only.Key == nil, err)
+	// Output:
+	// true <nil>
+	// true <nil>
+}
+
+func ExampleCRLFile() {
+	dir, _ := os.MkdirTemp("", "pki")
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	// Two CAs in one directory: each has its own names and its own CRL.
+	root, _ := ca.NewRoot("example root CA")
+	issuing, _ := root.NewIntermediate("example issuing CA")
+	c, _ := issuing.Issue("old.example.test")
+	_ = issuing.Revoke(c.Leaf.SerialNumber)
+	r, _ := root.Issue("retired.example.test")
+	_ = root.Revoke(r.Leaf.SerialNumber)
+	if err := root.Save(dir, ca.Names("root.crt", "root.key")); err != nil { // and crl.pem
+		log.Fatal(err)
+	}
+	// crl.pem is the root's: without CRLFile, Save refuses.
+	fmt.Println(issuing.Save(dir, ca.Names("issuing.crt", "issuing.key")) != nil)
+	if err := issuing.Save(dir, ca.Names("issuing.crt", "issuing.key"), ca.CRLFile("issuing.crl")); err != nil {
+		log.Fatal(err)
+	}
+	again, err := ca.Load(dir, ca.Names("issuing.crt", "issuing.key"), ca.CRLFile("issuing.crl"))
+	fmt.Println(again.IsRevoked(c.Leaf.SerialNumber), err)
+	// Output:
+	// true
+	// true <nil>
+}
+
+func ExampleFileOption() {
+	// FileOptions say which files Load, LoadCert and Save use; without
+	// them, a CA is ca.crt, ca.key and crl.pem, a certificate cert.crt and
+	// cert.key.
+	opts := []ca.FileOption{ca.Names("issuing.pem", "issuing-key.pem"), ca.CRLFile("issuing.crl")}
+	issuing, err := ca.Load("/etc/pki", opts...)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := issuing.Save("/etc/pki", opts...); err != nil {
+		log.Fatal(err)
 	}
 }
 

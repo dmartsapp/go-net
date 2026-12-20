@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 )
 
 // Cert is an end certificate (or an intermediate made by Sign with AsCA),
@@ -44,36 +43,67 @@ func (c *Cert) PEM() (cert, key []byte, err error) {
 	return cert, key, err
 }
 
-// Save writes name.crt (the certificate and its chain, as PEM gives them,
-// mode 0644) and, when the Cert has a key, name.key (unencrypted PKCS#8,
-// mode 0600, set before the key is written) to dir, making dir (readable by
-// its owner only) if it is missing and replacing the files if they are
-// there.
-func (c *Cert) Save(dir, name string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("ca: %w", err)
+// Save writes the certificate and its chain, as PEM gives them, to
+// dir/cert.crt (mode 0644) and, when the Cert has a key, the key to
+// dir/cert.key (unencrypted PKCS#8, mode 0600, set before the key is
+// written), making the folders (readable by their owner only) if they are
+// missing. Names gives other names - needed for a second certificate in
+// the same directory, as Save replaces only what is this certificate's:
+// before anything is written, it refuses when the certificate file holds a
+// certificate for other names (a renewal, the same names, is replaced), and
+// when the key file holds another key with no certificate beside it.
+//
+// A certificate signed from a request has no key here, and is written
+// alone; one with a key needs a key file, so Names with an empty key name
+// is an error for it. A certificate has no CRL: CRLFile is an error.
+func (c *Cert) Save(dir string, opts ...FileOption) error {
+	f, err := fileNames(dir, leafCertFile, leafKeyFile, opts)
+	if err != nil {
+		return err
+	}
+	if f.crlNamed {
+		return errors.New("ca: a certificate has no CRL: CRLFile is for a CA")
+	}
+	if c.Key != nil && f.key == "" {
+		return errors.New("ca: the certificate has a key: Names must name its file")
 	}
 	cert, key, err := c.PEM()
 	if err != nil {
 		return err
 	}
+	if err := mayWrite(f.cert, f.key, c.Leaf, c.Key); err != nil {
+		return err
+	}
+	if key == nil {
+		f.key = ""
+	}
+	if err := makeDirs(f.cert, f.key); err != nil {
+		return err
+	}
 	if key != nil {
-		if err := writeFile(filepath.Join(dir, name+".key"), key, 0o600); err != nil {
+		if err := writeFile(f.key, key, 0o600); err != nil {
 			return err
 		}
 	}
-	if err := writeFile(filepath.Join(dir, name+".crt"), cert, 0o644); err != nil {
-		return err
-	}
-	return nil
+	return writeFile(f.cert, cert, 0o644)
 }
 
-// LoadCert reads what Save wrote - or openssl's files of the same names:
-// dir/name.crt (the certificate first, then its chain) and, if there,
-// dir/name.key, which must be the certificate's key. It does not verify the
-// chain or the dates: Authority.Check does.
-func LoadCert(dir, name string) (*Cert, error) {
-	cb, err := os.ReadFile(filepath.Join(dir, name+".crt")) //nolint:gosec // G304: the file the caller names
+// LoadCert reads what Cert.Save wrote - or another tool's files, with
+// Names: dir/cert.crt (the certificate first, then its chain) and, if it
+// is there, dir/cert.key, which must be the certificate's key. A key file
+// Names gives must be there; Names with an empty key name reads the
+// certificate alone. It refuses a CA's certificate (Load reads a CA), and
+// CRLFile. It does not verify the chain or the dates: Authority.CheckCert
+// does.
+func LoadCert(dir string, opts ...FileOption) (*Cert, error) {
+	f, err := fileNames(dir, leafCertFile, leafKeyFile, opts)
+	if err != nil {
+		return nil, err
+	}
+	if f.crlNamed {
+		return nil, errors.New("ca: a certificate has no CRL: CRLFile is for a CA")
+	}
+	cb, err := os.ReadFile(f.cert) //nolint:gosec // G304: the file the caller names
 	if err != nil {
 		return nil, fmt.Errorf("ca: %w", err)
 	}
@@ -81,9 +111,15 @@ func LoadCert(dir, name string) (*Cert, error) {
 	if err != nil {
 		return nil, err
 	}
+	if certs[0].IsCA {
+		return nil, fmt.Errorf("ca: %s is a CA's certificate: Load reads a CA", f.cert)
+	}
 	c := &Cert{Leaf: certs[0], Chain: certs[1:]}
-	kb, err := os.ReadFile(filepath.Join(dir, name+".key")) //nolint:gosec // G304: the file the caller names
-	if errors.Is(err, os.ErrNotExist) {
+	if f.key == "" {
+		return c, nil
+	}
+	kb, err := os.ReadFile(f.key) //nolint:gosec // G304: the file the caller names
+	if errors.Is(err, os.ErrNotExist) && !f.named {
 		return c, nil
 	}
 	if err != nil {
@@ -92,9 +128,8 @@ func LoadCert(dir, name string) (*Cert, error) {
 	if c.Key, err = ParseKey(kb); err != nil {
 		return nil, err
 	}
-	pub, ok := c.Leaf.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
-	if !ok || !pub.Equal(c.Key.Public()) {
-		return nil, fmt.Errorf("ca: %s.crt and %s.key are not a pair", name, name)
+	if !samePublic(c.Leaf.PublicKey, c.Key.Public()) {
+		return nil, fmt.Errorf("ca: %s and %s are not a pair", f.cert, f.key)
 	}
 	return c, nil
 }

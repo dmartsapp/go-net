@@ -227,7 +227,7 @@ func issue(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := cert.Save(*c.out, names[0]); err != nil {
+	if err := cert.Save(*c.out, ca.Names(names[0]+".crt", names[0]+".key")); err != nil {
 		return err
 	}
 	fmt.Printf("%s.crt, %s.key: %s, %s, until %s\n", filepath.Join(*c.out, names[0]), filepath.Join(*c.out, names[0]),
@@ -292,7 +292,7 @@ func sign(args []string) error {
 		return err
 	}
 	name := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
-	if err := cert.Save(*c.out, name); err != nil {
+	if err := cert.Save(*c.out, ca.Names(name+".crt", "")); err != nil {
 		return err
 	}
 	fmt.Printf("%s.crt: %s, %s, until %s\n", filepath.Join(*c.out, name), what(cert.Leaf), alg(cert.Leaf), day(cert.Leaf.NotAfter))

@@ -106,7 +106,7 @@ A WireGuard key is X25519: it cannot sign, so it cannot make a request either. `
 ```go
 // On the peer: wg.NewKey(), and send the public half - key.Public().ECDH().
 cert, err := inter.IssueFor("peer-a", pub, ca.Also("10.9.0.2"))   // 90 days; no Key: the peer has it
-err = cert.Save("pki/peers", "peer-a")                              // peer-a.crt, to send back
+err = cert.Save("pki/peers", ca.Names("peer-a.crt", ""))             // peer-a.crt, to send back
 ```
 
 There is no proof of possession: an X25519 key cannot sign a request, so whoever hands the key over has to be trusted, as with WireGuard's own peer setup. The private key never leaves the peer. A key that can sign is refused: `Sign` certifies it, from a request that proves its holder has the key.
@@ -118,21 +118,52 @@ Go's `x509` does not make certificates for X25519 keys. `IssueFor` makes the cer
 ```go
 err = root.Save("pki/root")       // ca.crt, ca.key, and crl.pem once anything is revoked
 err = inter.Save("pki/issuing")
-err = cert.Save("pki/certs", "api") // api.crt (certificate, intermediate, root) and api.key
+err = cert.Save("pki/certs")      // cert.crt (certificate, intermediate, root) and cert.key
 
 inter, err = ca.Load("pki/issuing")
-cert, err = ca.LoadCert("pki/certs", "api")
+cert, err = ca.LoadCert("pki/certs")
 ```
 
-Keys are written readable by their owner only (0600), even over an older file that was not. `Load` also takes a CA made by openssl: a directory with its certificate as `ca.crt` (issuers after it) and its key as `ca.key`. ML-DSA keys load in either PKCS#8 form, seed only or openssl's seed and expanded key. For the second, the expanded key must be the seed's.
+Keys are written readable by their owner only (0600), even over an older file that was not, and missing folders are made readable by their owner only (0700). ML-DSA keys load in either PKCS#8 form, seed only or openssl's seed and expanded key. For the second, the expanded key must be the seed's.
+
+`Names` gives other names, and `CRLFile` a CA's revocation list another name, so `Load` reads what other tools write:
+
+```go
+mk, err := ca.Load(caroot, ca.Names("rootCA.pem", "rootCA-key.pem"))       // caroot: what mkcert -CAROOT prints
+demo, err := ca.Load("demoCA", ca.Names("cacert.pem", "private/cakey.pem"))   // openssl's
+web, err := ca.LoadCert("certs", ca.Names("web.pem", "web-key.pem"))           // cfssl's
+api, err := ca.LoadCert("", ca.Names("/etc/ssl/certs/api.pem", "/etc/ssl/private/api.key"))
+```
+
+| | Without options | `Names(cert, key)` | `CRLFile(name)` |
+| --- | --- | --- | --- |
+| `Load`, `Authority.Save` (root, intermediate) | `ca.crt`, `ca.key`, `crl.pem` | both needed: a CA needs its key | its revocation list |
+| `LoadCert`, `Cert.Save` (end certificate) | `cert.crt`, `cert.key` | an empty key name: the certificate alone | an error: a certificate has no CRL |
+
+A relative name is in the directory given, and may be in a folder under it; an absolute name is used as it is. `Load` refuses an end certificate and `LoadCert` a CA's. `Load` with no CRL file there starts the CA with nothing revoked; a CA that did revoke certificates, loaded without its CRL, forgets them.
+
+`Save` replaces only what is its own. Before writing anything, it refuses when:
+
+- the certificate file holds a certificate for other names (the same certificate again, or a renewal for the same names, is replaced);
+- the key file holds another key, with no certificate beside it;
+- the CRL file is another CA's, even when this CA has revoked nothing - `Load` refuses that file too.
+
+So a second CA or certificate in one directory needs `Names`, and a second CA also `CRLFile`:
+
+```go
+err = root.Save("pki", ca.Names("root.crt", "root.key"))                                // and crl.pem
+err = inter.Save("pki", ca.Names("inter.crt", "inter.key"), ca.CRLFile("inter.crl"))
+err = api.Save("pki/certs", ca.Names("api.crt", "api.key"))
+err = web.Save("pki/certs", ca.Names("web.crt", "web.key"))
+```
 
 An `Authority`'s `Key` is a `crypto.Signer`, so a key in an HSM or a cloud KMS works too: `&ca.Authority{Cert: cert, Key: signer}` issues, signs and makes CRLs. `Save` cannot write such a key, so keep the certificate with `ca.CertPEM`.
 
 For openssl users, the files are what they expect:
 
 ```bash
-openssl x509 -in pki/certs/api.crt -noout -text
-openssl verify -CAfile pki/root/ca.crt -untrusted pki/issuing/ca.crt -verify_hostname api.dmarts.app pki/certs/api.crt
+openssl x509 -in pki/certs/cert.crt -noout -text
+openssl verify -CAfile pki/root/ca.crt -untrusted pki/issuing/ca.crt -verify_hostname api.dmarts.app pki/certs/cert.crt
 openssl crl -in pki/issuing/crl.pem -CAfile pki/issuing/ca.crt -noout
 ```
 

@@ -83,7 +83,7 @@ func TestOpenSSL(t *testing.T) {
 			if err := root.Save(at("root")); err != nil {
 				t.Fatal(err)
 			}
-			if err := leaf.Save(dir, "api"); err != nil {
+			if err := leaf.Save(dir, Names("api.crt", "api.key")); err != nil {
 				t.Fatal(err)
 			}
 			rootPEM := filepath.Join(at("root"), "ca.crt")
