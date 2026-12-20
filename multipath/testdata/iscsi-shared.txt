@@ -1,0 +1,47 @@
+# Two iSCSI sessions to two portals, both leaving through one network card
+# (ens19): two paths to LUN 0, one point of failure.
+
+l class/net/ens19 devices/pci0000:00/0000:00:12.0/virtio3/net/ens19
+l devices/pci0000:00/0000:00:12.0/virtio3/net/ens19/device devices/pci0000:00/0000:00:12.0/virtio3
+f go-net-capture/ifaddrs ens19 10.10.1.110/24
+
+= IQN iqn.2003-01.org.linux-iscsi.sanlab:disks
+= ME iqn.1993-08.org.debian:01:jh2
+
+= H devices/platform/host7
+l class/iscsi_host/host7 ${H}/iscsi_host/host7
+f ${H}/iscsi_host/host7/initiatorname ${ME}
+f ${H}/iscsi_host/host7/ipaddress 10.10.1.110
+l class/iscsi_session/session1 ${H}/session1/iscsi_session/session1
+l ${H}/session1/iscsi_session/session1/device ${H}/session1
+f ${H}/session1/iscsi_session/session1/targetname ${IQN}
+f ${H}/session1/iscsi_session/session1/state LOGGED_IN
+l class/iscsi_connection/connection1:0 ${H}/session1/connection1:0/iscsi_connection/connection1:0
+f ${H}/session1/connection1:0/iscsi_connection/connection1:0/persistent_address 10.10.1.10
+f ${H}/session1/connection1:0/iscsi_connection/connection1:0/persistent_port 3260
+= D ${H}/session1/target7:0:0/7:0:0:0
+l class/scsi_device/7:0:0:0 ${D}/scsi_device/7:0:0:0
+l ${D}/scsi_device/7:0:0:0/device ${D}
+f ${D}/type 0
+f ${D}/state running
+f ${D}/wwid naa.6001405aaaabbbbccccddddeeeeffff0
+d ${D}/block/sdb
+
+= H devices/platform/host8
+l class/iscsi_host/host8 ${H}/iscsi_host/host8
+f ${H}/iscsi_host/host8/initiatorname ${ME}
+f ${H}/iscsi_host/host8/ipaddress 10.10.1.110
+l class/iscsi_session/session2 ${H}/session2/iscsi_session/session2
+l ${H}/session2/iscsi_session/session2/device ${H}/session2
+f ${H}/session2/iscsi_session/session2/targetname ${IQN}
+f ${H}/session2/iscsi_session/session2/state LOGGED_IN
+l class/iscsi_connection/connection2:0 ${H}/session2/connection2:0/iscsi_connection/connection2:0
+f ${H}/session2/connection2:0/iscsi_connection/connection2:0/persistent_address 10.10.1.11
+f ${H}/session2/connection2:0/iscsi_connection/connection2:0/persistent_port 3260
+= D ${H}/session2/target8:0:0/8:0:0:0
+l class/scsi_device/8:0:0:0 ${D}/scsi_device/8:0:0:0
+l ${D}/scsi_device/8:0:0:0/device ${D}
+f ${D}/type 0
+f ${D}/state running
+f ${D}/wwid naa.6001405aaaabbbbccccddddeeeeffff0
+d ${D}/block/sdc

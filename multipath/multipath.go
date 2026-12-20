@@ -3,9 +3,14 @@
 // each path reaches, which of those are the same device reached more than
 // once, which paths are down, and what errors they have counted.
 //
-// The paths may run over Fibre Channel, iSCSI (the sessions the machine
-// already has: nothing logs in), SAS, or NVMe over fabrics (TCP, FC, RDMA,
-// loop). A device reached over several paths is recognised by its own
+// It reads the paths that run over iSCSI (the sessions the machine already
+// has: nothing logs in) and NVMe over TCP - what it has been run on. Fibre
+// Channel, SAS, and NVMe over FC or RDMA are not read: there was no such
+// hardware to run it on, and it offers only what it has been run on. Each
+// port or controller of theirs is named in a [NotRead] problem, and the
+// devices behind it are left out - never shown as the machine's own.
+//
+// A device reached over several paths is recognised by its own
 // identifier - for SCSI, the logical unit's designator in VPD page 0x83, the
 // same on every path; for NVMe, its NGUID, EUI-64 or UUID - never by the names
 // the system gives each path. Without one, it is matched by vendor, model and
@@ -23,10 +28,10 @@
 //	}
 //
 // It is the kernel's view, read from sysfs, and only as fresh as the kernel's
-// own: no command goes to a device, nothing under /dev is opened. The kernel
-// forgets some of what it lost - a Fibre Channel path's devices go after the
-// remote port's dev_loss_tmo, though the port stays listed as "Not Present";
-// a SAS path's go at once - so a device on one path now may have lost others.
+// own: no command goes to a device, nothing under /dev is opened. A device on
+// one path now may have lost others: an iSCSI session that failed keeps its
+// devices, offline, until it is logged out, but a session logged out takes
+// them with it.
 //
 // Third-party multipath drivers (PowerPath and the like) are not read. The
 // system's own multipath layer - Linux dm-multipath, NVMe's native
@@ -41,44 +46,40 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
-	"time"
 )
 
 // Topology is what [List] found: this machine's ports, the remote ports they
 // reach, the devices behind them with their paths, and the problems that are
 // not one device's.
 type Topology struct {
-	// Ports are this machine's ends of the paths: Fibre Channel and SAS host
-	// ports, iSCSI sessions' local ends, NVMe controllers' host ends.
+	// Ports are this machine's ends of the paths: iSCSI sessions' local ends,
+	// NVMe controllers' host ends.
 	Ports []Port
 
-	// Remotes are the storage's ends: Fibre Channel remote ports (those the
-	// kernel still remembers after losing them too), iSCSI sessions, SAS end
-	// devices, NVMe controllers.
+	// Remotes are the storage's ends: iSCSI sessions, NVMe controllers.
 	Remotes []Remote
 
 	// Devices are the devices, each once, with every path to it.
 	Devices []Device
 
-	// Problems are those of ports and remote ports: a port that is down, a
-	// remote port that is lost. Each device's own are in its Problems.
-	// Errors are not among them: see [Grown].
+	// Problems are those that are not one device's: a remote port that is
+	// lost, and the ports this package does not read ([NotRead]). Each
+	// device's own are in its Problems. Errors are not among them: see
+	// [Grown].
 	Problems []Problem
 }
 
 // Transport is what a path runs over.
 type Transport string
 
-// The transports. Local is a device attached to this machine itself - ATA,
-// virtio, USB, PCIe NVMe, and software such as scsi_debug and LIO's tcm_loop
-// - which [List] leaves out unless it is given [IncludeLocal].
+// The transports read. NVMeLoop is NVMe over fabrics' loopback, a target on
+// this machine itself. Local is a device attached to this machine itself -
+// ATA, virtio, USB, PCIe NVMe, and software such as scsi_debug and LIO's
+// tcm_loop - which [List] leaves out unless it is given [IncludeLocal].
+// Fibre Channel, SAS, and NVMe over FC or RDMA are not read (see [NotRead]).
 const (
-	FC       Transport = "fc"
 	ISCSI    Transport = "iscsi"
-	SAS      Transport = "sas"
 	NVMeTCP  Transport = "nvme-tcp"
-	NVMeFC   Transport = "nvme-fc"
-	NVMeRDMA Transport = "nvme-rdma"
 	NVMeLoop Transport = "nvme-loop"
 	Local    Transport = "local"
 )
@@ -88,65 +89,22 @@ type Port struct {
 	// Transport is what its paths run over.
 	Transport Transport
 
-	// Host is the kernel's name for it: the SCSI host ("host3") for Fibre
-	// Channel, iSCSI and SAS; the controller ("nvme1") for NVMe.
+	// Host is the kernel's name for it: the SCSI host ("host7") for iSCSI,
+	// the controller ("nvme1") for NVMe.
 	Host string
 
-	// Name is the name the other end knows it by: the port's WWPN (Fibre
-	// Channel, as 21:00:00:24:ff:3a:4b:5c), the initiator's IQN (iSCSI), the
-	// HBA's SAS address, the host NQN (NVMe). "" when the system does not say.
+	// Name is the name the other end knows it by: the initiator's IQN
+	// (iSCSI), the host NQN (NVMe). "" when the system does not say.
 	Name string
 
-	// Node is the port's WWNN (Fibre Channel); "" otherwise.
-	Node string
-
-	// Address is the local network address its paths leave from (iSCSI,
-	// NVMe/TCP: the source address; NVMe/FC: the host port's WWNs), when the
+	// Address is the local network address its paths leave from, when the
 	// system says.
 	Address string
 
-	// State is the port's state as the kernel words it: "Online", "Linkdown",
-	// "Offline", ... (Fibre Channel); "" for the others, whose state is their
-	// remote's.
-	State string
-
-	// Speed is the link's speed as the kernel words it ("16 Gbit"), for Fibre
-	// Channel; "" otherwise.
-	Speed string
-
-	// Fabric is the name of the Fibre Channel fabric the port is logged in to;
-	// "" when unknown or point to point.
-	Fabric string
-
-	// Card is the PCI address of the card the port is on (0000:05:00.1), or
-	// of the network card an iSCSI or NVMe/TCP path leaves through; "" when
-	// unknown. Ports on functions of one PCI device are on one card.
+	// Card is the PCI address of the network card its paths leave through
+	// (0000:00:12.0); "" when unknown. Functions of one PCI device are one
+	// card.
 	Card string
-
-	// Counters are the Fibre Channel link's error counters, read only with
-	// [Detailed] - reading them makes the HBA's driver ask the card; nil
-	// otherwise.
-	Counters *LinkCounters
-}
-
-// LinkCounters are a Fibre Channel port's link error counters, as the card
-// keeps them since it last reset them. A counter the card does not keep is -1.
-// A link counts some of these each time it comes up, so a total above zero is
-// no fault; [Grown] says which grew between two reads.
-type LinkCounters struct {
-	LinkFailures            int64
-	LossOfSync              int64
-	LossOfSignal            int64
-	PrimitiveSequenceErrors int64
-	InvalidTxWords          int64
-	InvalidCRCs             int64
-	ErrorFrames             int64
-	DumpedFrames            int64
-	CongestionWarnings      int64
-	CongestionAlarms        int64
-
-	// Since is how long the card has been counting; 0 when it does not say.
-	Since time.Duration
 }
 
 // Remote is the storage's end of a path, as this machine sees it.
@@ -154,33 +112,21 @@ type Remote struct {
 	// Transport is what it is reached over.
 	Transport Transport
 
-	// ID is the kernel's name for it: "rport-3:0-1" (Fibre Channel),
-	// "session2" (iSCSI), "end_device-2:0:1" (SAS), "nvme1" (NVMe).
+	// ID is the kernel's name for it: "session2" (iSCSI), "nvme1" (NVMe).
 	ID string
 
 	// Port is the [Port.Host] it is reached through.
 	Port string
 
-	// Name is its name: the remote port's WWPN (Fibre Channel), the target's
-	// IQN (iSCSI), its SAS address, the subsystem's NQN (NVMe).
+	// Name is its name: the target's IQN (iSCSI), the subsystem's NQN (NVMe).
 	Name string
 
-	// Node is the remote port's WWNN (Fibre Channel); "" otherwise.
-	Node string
-
-	// Address is where it is: the Fibre Channel port ID (0x010200), the iSCSI
-	// portal (10.10.1.10:3260), the NVMe transport address
-	// (traddr=10.10.1.10,trsvcid=4420).
+	// Address is where it is: the iSCSI portal (10.10.1.10:3260), the NVMe
+	// transport address (traddr=10.10.1.10,trsvcid=4420).
 	Address string
 
-	// Roles are a Fibre Channel remote port's roles ("FCP Target"); ""
-	// otherwise.
-	Roles string
-
-	// State is its state as the kernel words it: "Online", "Blocked",
-	// "Not Present", "Marginal" (Fibre Channel); "LOGGED_IN", "FAILED",
-	// "FREE" (iSCSI); "live", "connecting", "resetting", ... (NVMe); "" for
-	// SAS.
+	// State is its state as the kernel words it: "LOGGED_IN", "FAILED",
+	// "FREE" (iSCSI); "live", "connecting", "resetting", ... (NVMe).
 	State string
 }
 
@@ -265,9 +211,9 @@ type Device struct {
 	Usable  int
 	Standby int
 
-	// Independent is how many of its working paths (usable or standby) share
-	// no card and, for Fibre Channel, no fabric: two paths through one
-	// dual-port card are two paths but one point of failure.
+	// Independent is how many of its working paths (usable or standby) leave
+	// through different cards: two paths through one network card are two
+	// paths but one point of failure.
 	Independent int
 
 	// Problems are what is wrong with it, if anything.
@@ -325,7 +271,8 @@ const (
 	Unknown         Type = "unknown"
 )
 
-// Problem is something wrong with a device, a port or a remote port.
+// Problem is something wrong with a device or a remote port, or a port that
+// is not read.
 type Problem struct {
 	// Kind is what sort of problem it is.
 	Kind ProblemKind
@@ -338,31 +285,31 @@ type Problem struct {
 type ProblemKind string
 
 // The problems. A device's: SinglePath, a device with one path only; NoPath,
-// none usable; PathDown, some of its paths not working; SharedCard and
-// SharedFabric, working paths that all go through one card or one Fibre
-// Channel fabric; NoIdentifier, a device that cannot be matched across paths.
-// A port's or remote's: PortDown, RemoteDown. A path in standby is not a
-// problem. [Grown] returns the other two: PathErrors, I/O errors or timeouts
-// on a path, and LinkErrors, a Fibre Channel port's link errors, counted
-// between two reads.
+// none usable; PathDown, some of its paths not working; SharedCard, working
+// paths that all go through one card; NoIdentifier, a device that cannot be
+// matched across paths. Not one device's: RemoteDown, a remote port lost - an
+// iSCSI session that failed, an NVMe controller that is not live; NotRead, a
+// Fibre Channel or SAS port, or an NVMe over FC or RDMA controller, which
+// this package does not read, so the devices behind it are left out. A path
+// in standby is not a problem. [Grown] returns PathErrors: I/O errors or
+// timeouts on a path, counted between two reads.
 const (
 	SinglePath   ProblemKind = "single-path"
 	NoPath       ProblemKind = "no-path"
 	PathDown     ProblemKind = "path-down"
 	SharedCard   ProblemKind = "shared-card"
-	SharedFabric ProblemKind = "shared-fabric"
-	PathErrors   ProblemKind = "path-errors"
 	NoIdentifier ProblemKind = "no-identifier"
-	PortDown     ProblemKind = "port-down"
 	RemoteDown   ProblemKind = "remote-down"
-	LinkErrors   ProblemKind = "link-errors"
+	NotRead      ProblemKind = "not-read"
+	PathErrors   ProblemKind = "path-errors"
 )
 
 // List reads the paths to SAN storage that the kernel knows of, as any user,
 // without sending anything. Devices attached to this machine itself are left
-// out unless [IncludeLocal] is given; device details and Fibre Channel link
-// counters are read only with [Detailed]; [Root] reads a copy of /sys instead
-// of the system's own.
+// out unless [IncludeLocal] is given; device details are read only with
+// [Detailed]; [Root] reads a copy of /sys instead of the system's own. What is
+// not read - Fibre Channel, SAS, NVMe over FC or RDMA - is named in [NotRead]
+// problems.
 //
 // A machine without any is not an error: the Topology is empty. On systems
 // other than Linux, without Root, the error wraps errors.ErrUnsupported; an

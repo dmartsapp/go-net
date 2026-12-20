@@ -2,9 +2,9 @@
 // to its SAN storage, as any user - ports, remote ports, devices with every
 // path to them, and what is wrong.
 //
-//	go run ./multipath                    # Fibre Channel, iSCSI, SAS, NVMe over fabrics
+//	go run ./multipath                    # iSCSI and NVMe over TCP; FC and SAS named, not read
 //	go run ./multipath local              # and the devices attached to this machine itself
-//	go run ./multipath detailed           # with device details and FC link counters
+//	go run ./multipath detailed           # with each device's details
 //	go run ./multipath root=/tmp/copy/sys # a copy of another machine's /sys (capture.sh)
 //	go run ./multipath json
 package main
@@ -52,16 +52,12 @@ func main() {
 	}
 	for _, p := range t.Ports {
 		fmt.Printf("port   %-7s %-9s %s", p.Host, p.Transport, p.Name)
-		for _, f := range []struct{ k, v string }{{"node", p.Node}, {"address", p.Address}, {"state", p.State}, {"speed", p.Speed}, {"fabric", p.Fabric}, {"card", p.Card}} {
+		for _, f := range []struct{ k, v string }{{"address", p.Address}, {"card", p.Card}} {
 			if f.v != "" {
 				fmt.Printf(" %s=%s", f.k, f.v)
 			}
 		}
 		fmt.Println()
-		if c := p.Counters; c != nil {
-			fmt.Printf("         link failures %d, loss of sync %d, loss of signal %d, invalid CRCs %d, error frames %d (since %s)\n",
-				c.LinkFailures, c.LossOfSync, c.LossOfSignal, c.InvalidCRCs, c.ErrorFrames, c.Since)
-		}
 	}
 	for _, r := range t.Remotes {
 		fmt.Printf("remote %-12s via %-7s %s %s %s\n", r.ID, r.Port, r.Name, r.Address, r.State)

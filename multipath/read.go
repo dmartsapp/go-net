@@ -1,12 +1,12 @@
 package multipath
 
 import (
+	"fmt"
 	"net"
 	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // found is one path as read, before paths are put together into devices.
@@ -29,13 +29,14 @@ type reader struct {
 	order   []string         // Hosts, in the order found
 	remotes []Remote
 	paths   []found
+	skip    map[string]bool // SCSI hosts not read: their devices are left out
+	unread  []Problem       // what is not read, as NotRead problems
 }
 
 func read(t *tree, s settings) *Topology {
-	r := &reader{t: t, s: s, ports: map[string]*Port{}}
-	r.fcPorts()
+	r := &reader{t: t, s: s, ports: map[string]*Port{}, skip: map[string]bool{}}
+	r.notRead()
 	r.iscsiPorts()
-	r.sasPorts()
 	r.scsiDevices()
 	r.nvme()
 	top := &Topology{Remotes: r.remotes}
@@ -43,9 +44,25 @@ func read(t *tree, s settings) *Topology {
 		top.Ports = append(top.Ports, *r.ports[h])
 	}
 	top.Devices = r.devices()
-	top.Problems = portProblems(top)
+	top.Problems = append(r.unread, portProblems(top)...)
 	sortTopology(top)
 	return top
+}
+
+// notRead names the SCSI hosts of the transports this package does not read -
+// Fibre Channel and SAS - so that their devices are left out rather than shown
+// as the machine's own. Only the class directories' names are read.
+func (r *reader) notRead() {
+	for _, c := range []struct{ class, what string }{{"class/fc_host", "Fibre Channel"}, {"class/sas_host", "SAS"}} {
+		for _, h := range r.t.list(c.class) {
+			r.skip[h] = true
+			r.unread = append(r.unread, notReadProblem(h, "a "+c.what+" port", c.what))
+		}
+	}
+}
+
+func notReadProblem(name, is, what string) Problem {
+	return Problem{Kind: NotRead, Text: fmt.Sprintf("%s is %s: not read, and the devices behind it are left out - go-net has not been run on %s hardware", name, is, what)}
 }
 
 func (r *reader) addPort(p Port) {
@@ -53,66 +70,6 @@ func (r *reader) addPort(p Port) {
 		r.order = append(r.order, p.Host)
 	}
 	r.ports[p.Host] = &p
-}
-
-// Fibre Channel: /sys/class/fc_host/hostN and /sys/class/fc_remote_ports.
-func (r *reader) fcPorts() {
-	for _, h := range r.t.list("class/fc_host") {
-		base := "class/fc_host/" + h
-		p := Port{
-			Transport: FC,
-			Host:      h,
-			Name:      wwn(r.t.read(base + "/port_name")),
-			Node:      wwn(r.t.read(base + "/node_name")),
-			State:     r.t.read(base + "/port_state"),
-			Speed:     r.t.read(base + "/speed"),
-			Fabric:    wwn(r.t.read(base + "/fabric_name")),
-			Card:      card(r.t.real(base + "/device")),
-		}
-		if p.Speed == "unknown" {
-			p.Speed = ""
-		}
-		if r.s.detailed {
-			p.Counters = r.fcCounters(base + "/statistics/")
-		}
-		r.addPort(p)
-	}
-	for _, rp := range r.t.list("class/fc_remote_ports") {
-		base := "class/fc_remote_ports/" + rp
-		host := ""
-		if n, _, ok := strings.Cut(strings.TrimPrefix(rp, "rport-"), ":"); ok {
-			host = "host" + n
-		}
-		r.remotes = append(r.remotes, Remote{
-			Transport: FC,
-			ID:        rp,
-			Port:      host,
-			Name:      wwn(r.t.read(base + "/port_name")),
-			Node:      wwn(r.t.read(base + "/node_name")),
-			Address:   r.t.read(base + "/port_id"),
-			Roles:     r.t.read(base + "/roles"),
-			State:     r.t.read(base + "/port_state"),
-		})
-	}
-}
-
-func (r *reader) fcCounters(dir string) *LinkCounters {
-	c := &LinkCounters{
-		LinkFailures:            number(r.t.read(dir + "link_failure_count")),
-		LossOfSync:              number(r.t.read(dir + "loss_of_sync_count")),
-		LossOfSignal:            number(r.t.read(dir + "loss_of_signal_count")),
-		PrimitiveSequenceErrors: number(r.t.read(dir + "prim_seq_protocol_err_count")),
-		InvalidTxWords:          number(r.t.read(dir + "invalid_tx_word_count")),
-		InvalidCRCs:             number(r.t.read(dir + "invalid_crc_count")),
-		ErrorFrames:             number(r.t.read(dir + "error_frames")),
-		DumpedFrames:            number(r.t.read(dir + "dumped_frames")),
-		CongestionWarnings:      number(r.t.read(dir + "cn_sig_warn")),
-		CongestionAlarms:        number(r.t.read(dir + "cn_sig_alarm")),
-	}
-	if s := number(r.t.read(dir + "seconds_since_last_reset")); s > 0 {
-		c.Since = time.Duration(s) * time.Second
-	}
-	return c
 }
 
 // iSCSI: /sys/class/iscsi_host (the local end of each session's SCSI host),
@@ -158,42 +115,8 @@ func (r *reader) iscsiPorts() {
 	}
 }
 
-// SAS: /sys/class/sas_host, sas_phy (the HBA's address), sas_device (the end
-// devices).
-func (r *reader) sasPorts() {
-	phys := r.t.list("class/sas_phy")
-	for _, h := range r.t.list("class/sas_host") {
-		p := Port{Transport: SAS, Host: h, Card: card(r.t.real("class/sas_host/" + h + "/device"))}
-		prefix := "phy-" + strings.TrimPrefix(h, "host") + ":"
-		for _, ph := range phys {
-			if strings.HasPrefix(ph, prefix) {
-				if a := r.t.read("class/sas_phy/" + ph + "/sas_address"); a != "" {
-					p.Name = a
-					break
-				}
-			}
-		}
-		r.addPort(p)
-	}
-	for _, e := range r.t.list("class/sas_device") {
-		if !strings.HasPrefix(e, "end_device-") {
-			continue
-		}
-		host := ""
-		if n, _, ok := strings.Cut(strings.TrimPrefix(e, "end_device-"), ":"); ok {
-			host = "host" + n
-		}
-		r.remotes = append(r.remotes, Remote{
-			Transport: SAS,
-			ID:        e,
-			Port:      host,
-			Name:      r.t.read("class/sas_device/" + e + "/sas_address"),
-		})
-	}
-}
-
 var (
-	reRemote = regexp.MustCompile(`^(rport-[0-9]+:[0-9]+-[0-9]+|session[0-9]+|end_device-[0-9:]+)$`)
+	reRemote = regexp.MustCompile(`^session[0-9]+$`)
 	reST     = regexp.MustCompile(`^st[0-9]+$`)
 )
 
@@ -203,6 +126,9 @@ func (r *reader) scsiDevices() {
 		dev := "class/scsi_device/" + a + "/device"
 		real := r.t.real(dev)
 		host := component(real, reHost)
+		if r.skip[host] {
+			continue
+		}
 		tr := Local
 		if p, ok := r.ports[host]; ok {
 			tr = p.Transport
@@ -296,12 +222,14 @@ func (r *reader) nvme() {
 		switch r.t.read(base + "/transport") {
 		case "tcp":
 			tr = NVMeTCP
-		case "fc":
-			tr = NVMeFC
-		case "rdma":
-			tr = NVMeRDMA
 		case "loop":
 			tr = NVMeLoop
+		case "fc":
+			r.unread = append(r.unread, notReadProblem(c, "an NVMe over FC controller", "NVMe over FC"))
+			continue
+		case "rdma":
+			r.unread = append(r.unread, notReadProblem(c, "an NVMe over RDMA controller", "NVMe over RDMA"))
+			continue
 		}
 		if tr == Local && !r.s.local {
 			continue
@@ -309,13 +237,9 @@ func (r *reader) nvme() {
 		addr := r.t.read(base + "/address")
 		fields := addressFields(addr)
 		p := Port{Transport: tr, Host: c, Name: r.t.read(base + "/hostnqn")}
-		switch tr {
-		case NVMeTCP, NVMeRDMA:
+		if tr == NVMeTCP {
 			p.Address = fields["src_addr"]
 			p.Card = r.cardOf(fields["host_iface"], p.Address)
-		case NVMeFC:
-			p.Address = fields["host_traddr"]
-			p.Card = r.fcCard(p.Address)
 		}
 		state := r.t.read(base + "/state")
 		rem := Remote{Transport: tr, ID: c, Port: c, Name: r.t.read(base + "/subsysnqn"), Address: remoteAddress(addr), State: state}
@@ -389,22 +313,6 @@ func remoteAddress(addr string) string {
 		keep = append(keep, strings.TrimSpace(f))
 	}
 	return strings.Join(keep, ",")
-}
-
-// fcCard is the card of the Fibre Channel port an NVMe/FC host address
-// (nn-0x...:pn-0x...) names.
-func (r *reader) fcCard(hostTraddr string) string {
-	_, pn, ok := strings.Cut(hostTraddr, "pn-")
-	if !ok {
-		return ""
-	}
-	name := wwn(pn)
-	for _, h := range r.order {
-		if p := r.ports[h]; p.Transport == FC && p.Name == name {
-			return p.Card
-		}
-	}
-	return ""
 }
 
 // cardOf is the card of the network interface named, or else of the one that

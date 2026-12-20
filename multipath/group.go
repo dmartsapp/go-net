@@ -77,25 +77,21 @@ func health(p Path) (usable, standby bool) {
 	return true, false
 }
 
-// independent is how many of the working paths share no card and, for Fibre
-// Channel, no fabric. A path whose card is not known counts as its port.
+// independent is how many of the working paths leave through different
+// cards. A path whose card is not known counts as its port.
 func (r *reader) independent(paths []Path) int {
-	cards, fabrics := map[string]bool{}, map[string]bool{}
+	cards := map[string]bool{}
 	for _, p := range paths {
 		if !p.Usable && !p.Standby {
 			continue
 		}
-		port := r.ports[p.Host]
-		c, f := "port\x00"+p.Host, "port\x00"+p.Host
-		if port != nil && port.Card != "" {
+		c := "port\x00" + p.Host
+		if port := r.ports[p.Host]; port != nil && port.Card != "" {
 			c = slot(port.Card)
 		}
-		if port != nil && port.Fabric != "" {
-			f = port.Fabric
-		}
-		cards[c], fabrics[f] = true, true
+		cards[c] = true
 	}
-	return min(len(cards), len(fabrics))
+	return len(cards)
 }
 
 func (r *reader) details(d *Device, f found) {
@@ -143,32 +139,9 @@ func (r *reader) deviceProblems(d Device) []Problem {
 		add(PathDown, "%s: %d of its %d paths not working: %s", name, down, len(d.Paths), strings.Join(which, "; "))
 	}
 	if working >= 2 && d.Independent == 1 {
-		if r.sharedCard(d.Paths) {
-			add(SharedCard, "%s: its %d working paths all go through one card, which is a single point of failure", name, working)
-		} else {
-			add(SharedFabric, "%s: its %d working paths are all on one fabric, which is a single point of failure", name, working)
-		}
+		add(SharedCard, "%s: its %d working paths all go through one card, which is a single point of failure", name, working)
 	}
 	return out
-}
-
-// sharedCard says whether the working paths all leave through one card.
-func (r *reader) sharedCard(paths []Path) bool {
-	seen := ""
-	for _, p := range paths {
-		if !p.Usable && !p.Standby {
-			continue
-		}
-		c := "port\x00" + p.Host
-		if port := r.ports[p.Host]; port != nil && port.Card != "" {
-			c = slot(port.Card)
-		}
-		if seen != "" && c != seen {
-			return false
-		}
-		seen = c
-	}
-	return true
 }
 
 // name is how a device is named in its problems: its label or identifier,
@@ -206,33 +179,21 @@ func plural(n int64, what string) string {
 	return fmt.Sprintf("%d %ss", n, what)
 }
 
-// portProblems are the ports' and remotes' own: a port down, a remote port
-// lost.
+// portProblems are the remotes' own: an iSCSI session that failed, an NVMe
+// controller that is not live.
 func portProblems(t *Topology) []Problem {
 	var out []Problem
-	for _, p := range t.Ports {
-		if p.Transport == FC && p.State != "" && p.State != "Online" {
-			out = append(out, Problem{Kind: PortDown, Text: fmt.Sprintf("Fibre Channel port %s (%s) is %s", p.Name, p.Host, p.State)})
-		}
-	}
 	for _, rem := range t.Remotes {
 		bad := false
 		switch rem.Transport {
-		case FC:
-			bad = rem.State != "Online" && rem.State != "" && (rem.Roles == "" || strings.Contains(rem.Roles, "Target"))
 		case ISCSI:
 			bad = rem.State != "LOGGED_IN" && rem.State != ""
-		case NVMeTCP, NVMeFC, NVMeRDMA, NVMeLoop:
+		case NVMeTCP, NVMeLoop:
 			bad = rem.State != "live" && rem.State != ""
 		}
-		if !bad {
-			continue
+		if bad {
+			out = append(out, Problem{Kind: RemoteDown, Text: fmt.Sprintf("remote port %s (%s) via %s is %s", rem.Name, rem.ID, rem.Port, rem.State)})
 		}
-		text := fmt.Sprintf("remote port %s (%s) via %s is %s", rem.Name, rem.ID, rem.Port, rem.State)
-		if rem.State == "Not Present" {
-			text += ": the kernel still remembers it, but its devices are gone"
-		}
-		out = append(out, Problem{Kind: RemoteDown, Text: text})
 	}
 	return out
 }

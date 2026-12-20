@@ -1,3 +1,7 @@
+# Not read: go-net has not been run on Fibre Channel hardware. This made-up machine
+# checks that its ports are named in NotRead problems and that the devices
+# behind them are left out, never shown as the machine's own.
+#
 # Fibre Channel: two single-port HBAs on two cards (0000:05:00.0 and
 # 0000:06:00.0), each on its own fabric (aa and bb).
 #   host3 -> rport-3:0-0  array port, Online: LUN 0 (sdb), LUN 1 (sdd, errors)

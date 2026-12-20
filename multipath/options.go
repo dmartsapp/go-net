@@ -12,9 +12,8 @@ type settings struct {
 }
 
 // Detailed reads what each device reports of itself - vendor, model,
-// revision, serial number, size - and each Fibre Channel port's link error
-// counters. Without it these are left empty: reading the counters makes the
-// HBA's driver ask the card, which takes time on every port.
+// revision, serial number, size. Without it these are left empty: a hardware
+// detail is read only when asked for.
 func Detailed() Option { return func(s *settings) { s.detailed = true } }
 
 // IncludeLocal includes the devices attached to this machine itself - ATA,

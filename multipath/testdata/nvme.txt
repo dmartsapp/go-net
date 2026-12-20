@@ -47,3 +47,13 @@ f ${C}/nvme1c2n1/ana_state non-optimized
 l block/nvme1n1 devices/virtual/nvme-subsystem/nvme-subsys1/nvme1n1
 f devices/virtual/nvme-subsystem/nvme-subsys1/nvme1n1/wwid eui.0025385a91b0beef
 f devices/virtual/nvme-subsystem/nvme-subsys1/nvme1n1/nsid 1
+
+# NVMe over RDMA, which is not read: named, and its namespace left out.
+= C devices/virtual/nvme-fabrics/ctl/nvme3
+l class/nvme/nvme3 ${C}
+f ${C}/transport rdma
+f ${C}/state live
+f ${C}/address traddr=10.10.3.10,trsvcid=4420
+f ${C}/subsysnqn ${SUB}
+d ${C}/nvme3n1
+f ${C}/nvme3n1/wwid eui.00000000000000aa

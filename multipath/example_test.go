@@ -92,7 +92,7 @@ func ExampleTopology() {
 		log.Fatal(err)
 	}
 	for _, p := range t.Ports {
-		fmt.Println("port", p.Host, p.Transport, p.Name, p.State)
+		fmt.Println("port", p.Host, p.Transport, p.Name, p.Address)
 	}
 	for _, r := range t.Remotes {
 		fmt.Println("remote", r.ID, "via", r.Port, r.Name, r.State)
@@ -111,7 +111,7 @@ func ExampleTransport() {
 			byTransport[p.Transport]++
 		}
 	}
-	fmt.Println("Fibre Channel paths:", byTransport[multipath.FC], "iSCSI:", byTransport[multipath.ISCSI], "NVMe/TCP:", byTransport[multipath.NVMeTCP])
+	fmt.Println("iSCSI paths:", byTransport[multipath.ISCSI], "NVMe/TCP:", byTransport[multipath.NVMeTCP])
 }
 
 func ExamplePort() {
@@ -120,20 +120,8 @@ func ExamplePort() {
 		log.Fatal(err)
 	}
 	for _, p := range t.Ports {
-		if p.Transport == multipath.FC {
-			fmt.Printf("%s WWPN %s WWNN %s %s %s fabric %s card %s\n", p.Host, p.Name, p.Node, p.State, p.Speed, p.Fabric, p.Card)
-		}
-	}
-}
-
-func ExampleLinkCounters() {
-	t, err := multipath.List(multipath.Detailed())
-	if err != nil {
-		log.Fatal(err)
-	}
-	for _, p := range t.Ports {
-		if c := p.Counters; c != nil {
-			fmt.Printf("%s: %d link failures, %d CRC errors, %d loss of sync, in %s\n", p.Host, c.LinkFailures, c.InvalidCRCs, c.LossOfSync, c.Since)
+		if p.Transport == multipath.ISCSI {
+			fmt.Printf("%s initiator %s from %s, card %s\n", p.Host, p.Name, p.Address, p.Card)
 		}
 	}
 }
@@ -144,8 +132,8 @@ func ExampleRemote() {
 		log.Fatal(err)
 	}
 	for _, r := range t.Remotes {
-		if r.Transport == multipath.FC && r.State != "Online" {
-			fmt.Printf("%s (%s) via %s is %s\n", r.Name, r.Roles, r.Port, r.State)
+		if r.Transport == multipath.ISCSI && r.State != "LOGGED_IN" {
+			fmt.Printf("%s at %s via %s is %s\n", r.Name, r.Address, r.Port, r.State)
 		}
 	}
 }
@@ -234,21 +222,27 @@ func ExampleProblemKind() {
 	}
 	for _, d := range t.Devices {
 		for _, p := range d.Problems {
-			if p.Kind == multipath.SinglePath || p.Kind == multipath.SharedCard || p.Kind == multipath.SharedFabric {
+			if p.Kind == multipath.SinglePath || p.Kind == multipath.SharedCard {
 				fmt.Println("not redundant:", p.Text)
 			}
+		}
+	}
+	// Fibre Channel, SAS and NVMe over FC or RDMA are named, not read.
+	for _, p := range t.Problems {
+		if p.Kind == multipath.NotRead {
+			fmt.Println("not read:", p.Text)
 		}
 	}
 }
 
 func ExampleGrown() {
 	// Whether errors are being counted now: two reads, ten seconds apart.
-	before, err := multipath.List(multipath.Detailed())
+	before, err := multipath.List()
 	if err != nil {
 		log.Fatal(err)
 	}
 	time.Sleep(10 * time.Second)
-	after, err := multipath.List(multipath.Detailed())
+	after, err := multipath.List()
 	if err != nil {
 		log.Fatal(err)
 	}

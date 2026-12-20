@@ -44,22 +44,6 @@ func TestVPDSerial(t *testing.T) {
 	}
 }
 
-func TestWWN(t *testing.T) {
-	for in, want := range map[string]string{
-		"0x21000024ff3a4b5c":      "21:00:00:24:ff:3a:4b:5c",
-		"0x1000":                  "00:00:00:00:00:00:10:00",
-		"21:00:00:24:FF:3A:4B:5C": "21:00:00:24:ff:3a:4b:5c",
-		"0x0":                     "",
-		"0xffffffffffffffff":      "",
-		"":                        "",
-		"nonsense":                "",
-	} {
-		if got := wwn(in); got != want {
-			t.Errorf("wwn(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestNumber(t *testing.T) {
 	for in, want := range map[string]int64{"0x1a": 26, "42": 42, "": -1, "0xffffffffffffffff": -1, "0xffffffff": -1, "x": -1} {
 		if got := number(in); got != want {

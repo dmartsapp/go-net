@@ -155,31 +155,6 @@ func count(s string) int64 {
 	return 0
 }
 
-// wwn writes a world-wide name as 16 hex digits in pairs
-// (21:00:00:24:ff:3a:4b:5c), from the kernel's 0x21000024ff3a4b5c form; ""
-// for none (0, all ones, unreadable).
-func wwn(s string) string {
-	s = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), "0x")
-	s = strings.ReplaceAll(s, ":", "")
-	if s == "" {
-		return ""
-	}
-	u, err := strconv.ParseUint(s, 16, 64)
-	if err != nil || u == 0 || u == 1<<64-1 {
-		return ""
-	}
-	h := strconv.FormatUint(u, 16)
-	h = strings.Repeat("0", 16-len(h)) + h
-	var b strings.Builder
-	for i := 0; i < 16; i += 2 {
-		if i > 0 {
-			b.WriteByte(':')
-		}
-		b.WriteString(h[i : i+2])
-	}
-	return b.String()
-}
-
 // natural compares names with their numbers as numbers: host2 < host10,
 // 3:0:2:1 < 3:0:10:0.
 func natural(a, b string) int {

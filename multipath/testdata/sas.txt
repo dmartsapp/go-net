@@ -1,3 +1,7 @@
+# Not read: go-net has not been run on SAS hardware. This made-up machine
+# checks that its ports are named in NotRead problems and that the devices
+# behind them are left out, never shown as the machine's own.
+#
 # SAS: a dual-ported SAS disk in a JBOD, one port to each of two HBAs
 # (0000:02:00.0 and 0000:03:00.0): one device on two paths. A single-ported
 # disk behind the first HBA only.
