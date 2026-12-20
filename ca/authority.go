@@ -474,20 +474,30 @@ var ErrExpired = pki.ErrExpired
 // Check checks a certificate this CA (or one under it) issued: that it chains
 // to the root through this CA's chain and the intermediates in chain (any
 // between it and this CA), that it and every certificate above it is valid
-// now (ErrExpired), that it is within every Permit on the way, and - if this
-// CA signed it directly - that it is not revoked (ErrRevoked). It does not
-// check what the certificate is for (server or client): any key usage passes.
-// It is the check the certificate's receivers make, with this CA's own
-// revocations in place of a published CRL.
+// now (ErrExpired), that it is within every Permit on the way, and that
+// neither it nor any CA between it and this CA is one this CA revoked
+// (ErrRevoked): revoking an intermediate refuses everything under it. It does
+// not check what the certificate is for (server or client): any key usage
+// passes. It is the check the certificate's receivers make, with this CA's
+// own revocations in place of a published CRL.
+//
+// Only this CA's revocations are known to it: a certificate an intermediate
+// under it revoked, or this CA revoked by the one above it, passes here. Those
+// are in the CRLs the other CAs publish.
 //
 // A server that takes client certificates from this CA can call it from
-// tls.Config's VerifyPeerCertificate, to refuse revoked clients.
+// tls.Config's VerifyConnection (ConnectionState.VerifiedChains), to refuse
+// revoked clients.
 func (a *Authority) Check(c *x509.Certificate, chain ...*x509.Certificate) error {
-	if _, err := pki.Check(c, pki.Trust{Roots: a.Pool(), Intermediates: append(chain, a.issuers()...)}); err != nil {
+	path, err := pki.Check(c, pki.Trust{Roots: a.Pool(), Intermediates: append(chain, a.issuers()...)})
+	if err != nil {
 		return fmt.Errorf("ca: %w", err)
 	}
-	if c.CheckSignatureFrom(a.Cert) == nil && a.IsRevoked(c.SerialNumber) {
-		return fmt.Errorf("ca: %w: %q (serial %x)", ErrRevoked, c.Subject.CommonName, c.SerialNumber)
+	// path is c first, the root last: each certificate's issuer follows it.
+	for i := 0; i+1 < len(path); i++ {
+		if x := path[i]; path[i+1].Equal(a.Cert) && a.IsRevoked(x.SerialNumber) {
+			return fmt.Errorf("ca: %w: %q (serial %x)", ErrRevoked, x.Subject.CommonName, x.SerialNumber)
+		}
 	}
 	return nil
 }

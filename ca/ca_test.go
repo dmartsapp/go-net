@@ -399,6 +399,41 @@ func TestRevokeCRLSaveLoad(t *testing.T) {
 	}
 }
 
+// A CA that revokes an intermediate refuses everything under it (#8).
+func TestCheckRevokedIntermediate(t *testing.T) {
+	root := must(NewRoot("root", MaxPathLen(2)))
+	bad := must(root.NewIntermediate("bad", MaxPathLen(1)))
+	good := must(root.NewIntermediate("good"))
+	under := must(bad.Issue("under-bad.test"))
+	fine := must(good.Issue("under-good.test"))
+	deeper := must(bad.NewIntermediate("deeper"))
+	deep := must(deeper.Issue("deep.test"))
+	if err := root.Check(under.Leaf, bad.Cert); err != nil {
+		t.Fatalf("before the revocation: %v", err)
+	}
+	if err := root.Revoke(bad.Cert.SerialNumber); err != nil {
+		t.Fatal(err)
+	}
+	for name, err := range map[string]error{
+		"the intermediate":       root.Check(bad.Cert),
+		"a certificate under it": root.Check(under.Leaf, bad.Cert),
+		"two levels under it":    root.Check(deep.Leaf, deeper.Cert, bad.Cert),
+		"a CA under it":          root.Check(deeper.Cert, bad.Cert),
+	} {
+		if !errors.Is(err, ErrRevoked) || !strings.Contains(err.Error(), `"bad"`) {
+			t.Errorf("%s: %v, want ErrRevoked naming \"bad\"", name, err)
+		}
+	}
+	if err := root.Check(fine.Leaf, good.Cert); err != nil {
+		t.Errorf("under an intermediate not revoked: %v", err)
+	}
+	// The revoked intermediate does not know it was revoked: only its own
+	// revocations are its to check.
+	if err := bad.Check(under.Leaf); err != nil {
+		t.Errorf("bad.Check: %v", err)
+	}
+}
+
 func TestKeysAndPEM(t *testing.T) {
 	for _, a := range []Algorithm{P256, P521, Ed25519, MLDSA87} {
 		k := must(NewKey(Key(a)))

@@ -159,7 +159,14 @@ err = inter.Save("pki/issuing")        // keeps the revocations, in crl.pem
 
 Each CRL has a number one higher than the last, and the number carries over through `Save` and `Load`.
 
-`Check` is the check every receiver of the certificate makes - its chain, its dates and revocation - with the CA's own revocations in place of a published CRL. [wg](../wg)'s `CheckCert` makes the same check with the CRL, from the same code.
+`Check` is the check every receiver of the certificate makes - its chain, its dates and revocation - with the CA's own revocations in place of a published CRL. Revoking an intermediate refuses everything under it:
+
+```go
+err = root.Revoke(inter.Cert.SerialNumber)
+err = root.Check(cert.Leaf, inter.Cert) // ca.ErrRevoked: issued under a revoked CA
+```
+
+A CA knows only its own revocations: one made by an intermediate under it, or by the CA above it, is in that CA's CRL. [wg](../wg)'s `CheckCert` makes the same check with the CRL, from the same code.
 
 ## What it does not do
 
