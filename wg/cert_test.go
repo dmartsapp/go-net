@@ -26,7 +26,7 @@ type testCA struct {
 
 var testSerial int64 = 1000
 
-func mkCA(t *testing.T, name string, parent *testCA) *testCA {
+func mkCA(t testing.TB, name string, parent *testCA) *testCA {
 	t.Helper()
 	key, err := pki.NewKey(pki.P256)
 	if err != nil {
@@ -50,7 +50,7 @@ func mkCA(t *testing.T, name string, parent *testCA) *testCA {
 }
 
 // peer certifies k's public key for name and ips, valid until end.
-func (a *testCA) peer(t *testing.T, name string, k Key, end time.Time, ips ...string) *x509.Certificate {
+func (a *testCA) peer(t testing.TB, name string, k Key, end time.Time, ips ...string) *x509.Certificate {
 	t.Helper()
 	pub := k.Public().ECDH()
 	id, _ := pki.KeyID(pub)
@@ -68,7 +68,7 @@ func (a *testCA) peer(t *testing.T, name string, k Key, end time.Time, ips ...st
 	return c
 }
 
-func (a *testCA) crl(t *testing.T, next time.Time, revoked ...*x509.Certificate) *x509.RevocationList {
+func (a *testCA) crl(t testing.TB, next time.Time, revoked ...*x509.Certificate) *x509.RevocationList {
 	t.Helper()
 	tmpl := &x509.RevocationList{Number: big.NewInt(1), ThisUpdate: time.Now().Add(-time.Hour), NextUpdate: next}
 	for _, c := range revoked {
@@ -90,7 +90,7 @@ func poolOf(cs ...*x509.Certificate) *x509.CertPool {
 	return p
 }
 
-func newTestKey(t *testing.T) Key {
+func newTestKey(t testing.TB) Key {
 	t.Helper()
 	k, err := NewKey()
 	if err != nil {

@@ -81,6 +81,24 @@ jobs:
       - name: Compare each module's API with its latest tag
         run: make api-check
 
+  fuzz:
+    # Every fuzz test on generated input for a short while (make fuzz). The
+    # seeds alone run in every job's tests. No scheduled run: the daily
+    # vulncheck stays the only scheduled workflow.
+    name: Fuzz (10s each)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: ping/go.mod
+          check-latest: true
+
+      - name: Fuzz
+        run: make fuzz FUZZTIME=10s
+
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

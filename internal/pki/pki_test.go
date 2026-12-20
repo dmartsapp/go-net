@@ -24,7 +24,7 @@ var serialN int64 = 100
 
 func next() *big.Int { serialN++; return big.NewInt(serialN) }
 
-func newCA(t *testing.T, name string, parent *ca, alg Algorithm, from, to time.Time) *ca {
+func newCA(t testing.TB, name string, parent *ca, alg Algorithm, from, to time.Time) *ca {
 	t.Helper()
 	key, err := NewKey(alg)
 	if err != nil {
@@ -49,7 +49,7 @@ func newCA(t *testing.T, name string, parent *ca, alg Algorithm, from, to time.T
 	return &ca{c, key}
 }
 
-func (a *ca) leaf(t *testing.T, cn string, pub crypto.PublicKey, from, to time.Time) *x509.Certificate {
+func (a *ca) leaf(t testing.TB, cn string, pub crypto.PublicKey, from, to time.Time) *x509.Certificate {
 	t.Helper()
 	id, err := KeyID(pub)
 	if err != nil {
@@ -71,7 +71,7 @@ func (a *ca) leaf(t *testing.T, cn string, pub crypto.PublicKey, from, to time.T
 	return c
 }
 
-func (a *ca) crl(t *testing.T, next time.Time, revoked ...*x509.Certificate) *x509.RevocationList {
+func (a *ca) crl(t testing.TB, next time.Time, revoked ...*x509.Certificate) *x509.RevocationList {
 	t.Helper()
 	tmpl := &x509.RevocationList{Number: big.NewInt(1), ThisUpdate: time.Now().Add(-time.Hour), NextUpdate: next}
 	for _, c := range revoked {
@@ -88,7 +88,7 @@ func (a *ca) crl(t *testing.T, next time.Time, revoked ...*x509.Certificate) *x5
 	return l
 }
 
-func x25519(t *testing.T) *ecdh.PublicKey {
+func x25519(t testing.TB) *ecdh.PublicKey {
 	t.Helper()
 	k, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {

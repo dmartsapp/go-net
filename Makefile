@@ -11,7 +11,7 @@ export GOWORK := off
 APIDIFF_VERSION := v0.0.0-20261128033645-f63ec7c7eed0
 APIDIFF ?= apidiff
 
-.PHONY: build vet test test-race test-root examples-linux examples-wg examples-raft examples-ca docs lint vulncheck vulncheck-daily api-check install-apidiff test-scripts check tidy
+.PHONY: build vet test test-race test-root examples-linux examples-wg examples-raft examples-ca docs lint vulncheck vulncheck-daily api-check install-apidiff test-scripts fuzz check tidy
 
 define each
 	set -e; for m in $(MODULES); do echo "== $$m"; (cd $$m && $(1)); done
@@ -84,6 +84,13 @@ install-apidiff:
 test-scripts:
 	python3 -B .github/scripts/test_vulncheck_daily.py
 	APIDIFF=$(APIDIFF) python3 -B .github/scripts/test_api_check.py
+
+# Every fuzz test on generated input, FUZZTIME each (default 30s). make test runs
+# them over their seeds only, as Go tests; CI runs this with FUZZTIME=10s. A
+# failing input lands in the package's testdata/fuzz/: commit it with the fix.
+FUZZTIME ?= 30s
+fuzz:
+	bash .github/scripts/fuzz.sh $(FUZZTIME) $(MODULES)
 
 # Everything CI runs, in one place for local use before pushing.
 check: build vet test-race lint test-scripts api-check
