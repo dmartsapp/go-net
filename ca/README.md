@@ -136,6 +136,46 @@ openssl verify -CAfile pki/root/ca.crt -untrusted pki/issuing/ca.crt -verify_hos
 openssl crl -in pki/issuing/crl.pem -CAfile pki/issuing/ca.crt -noout
 ```
 
+## Bundling as .p12 / .pfx
+
+Go's standard library cannot write PKCS#12 (`golang.org/x/crypto/pkcs12` only reads it and is frozen), so ca does not either. [go-pkcs12](https://pkg.go.dev/software.sslmate.com/src/go-pkcs12) does both, and a `Cert` already holds everything it needs:
+
+```go
+import "software.sslmate.com/src/go-pkcs12"
+
+pfx, err := pkcs12.Modern2023.Encode(cert.Key, cert.Leaf, cert.Chain, password)
+if err != nil {
+	return err
+}
+err = os.WriteFile("pki/certs/api.p12", pfx, 0o600)
+```
+
+| Encoder | Protection | Opens in |
+| --- | --- | --- |
+| `Modern2023` | AES-256, PBKDF2 and HMAC with SHA-256 | **use this one**: OpenSSL 1.1.1 or newer, macOS's `/usr/bin/openssl`, Java 12 or newer, Windows Server 2019 or newer |
+| `Modern2026` | as `Modern2023`, but the integrity check is PBMAC1 | OpenSSL 3.4 or newer and Java 26 or newer only; macOS Keychain and `/usr/bin/openssl` refuse it |
+| `Legacy` | 3DES, SHA-1 | only for an importer that refuses `Modern2023`, such as an old Windows or Java |
+
+- Bundle an end certificate, not a CA. A `.p12` of a CA's key lets whoever opens it issue certificates everything under that root trusts. To have a machine trust the root, give it `ca.crt`, without a key.
+- The password is the only protection the key has once the file leaves the machine, and these encoders stretch it only 2048 times, so a word a person picks can be guessed. Use a random one, such as `openssl rand -hex 16`, and send it another way than the file.
+- The key types matter as much as the encoder. macOS's `/usr/bin/openssl` (LibreSSL) opens P-256, P-384, P-521 and RSA bundles, but not Ed25519 or ML-DSA ones; OpenSSL 3.5 or newer opens all of them. For a bundle that goes to a desktop or a phone, use `P256`.
+- A certificate signed from a request has no `Key` here: the bundle is made where the key is.
+
+Reading one back gives the same three parts:
+
+```go
+key, leaf, chain, err := pkcs12.DecodeChain(pfx, password)
+if err != nil {
+	return err
+}
+signer, ok := key.(crypto.Signer)
+if !ok {
+	return errors.New("the bundle's key cannot sign")
+}
+cert := &ca.Cert{Leaf: leaf, Chain: chain, Key: signer}
+err = root.CheckCert(cert, ca.Host("api.dmarts.app"))
+```
+
 ## TLS
 
 | | |
@@ -227,7 +267,7 @@ Every certificate a list covers is refused while the list is out of date, so set
 
 ## What it does not do
 
-There is no OCSP, no ACME and no certificate store or database: a CA is its directory, and the certificates it issued are wherever you saved them. Revocation is by serial number and published as a CRL.
+There is no OCSP, no ACME, no PKCS#12 (see [Bundling](#bundling-as-p12--pfx)) and no certificate store or database: a CA is its directory, and the certificates it issued are wherever you saved them. Revocation is by serial number and published as a CRL.
 
 ## Example
 
