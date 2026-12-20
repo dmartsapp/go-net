@@ -44,7 +44,7 @@ var groups = []struct {
 	{"The machine's network", []string{"iface", "addr", "route", "neigh", "ipvs", "wg", "netlink"}},
 	{"Storage", []string{"multipath"}},
 	{"Clusters", []string{"raft"}},
-	{"Certificates", []string{"ca"}},
+	{"Security", []string{"ca"}},
 }
 
 type module struct {

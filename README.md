@@ -48,11 +48,13 @@ Each directory is a **Go module of its own**, so import only the one you need. E
 |---|---|---|---|
 | [raft](raft) | `github.com/dmartsapp/go-net/raft` | a state machine kept the same on several machines (Raft consensus): give it your state machine and a shared secret; members talk by mutual TLS made from the secret alone, join through any member, and pass changes to the leader; a member that restarts replaces itself; in memory, or on disk | HashiCorp's `raft`, `go-hclog`, `go.etcd.io/bbolt` |
 
-### Certificates (any user, every system)
+### Security (any user, every system)
 
 | Module | Import path | What it does | Depends on |
 |---|---|---|---|
 | [ca](ca) | `github.com/dmartsapp/go-net/ca` | a small certificate authority: root and intermediate CAs, keys and end certificates from a name alone, requests from elsewhere signed after checking them, WireGuard keys certified (`IssueFor`), name constraints, revocation and CRLs, revocation checked on the receiving side and in TLS, TLS configs; ECDSA P-256/P-384/P-521, Ed25519, post-quantum ML-DSA-65/87, RSA-4096 for legacy; plain PEM that openssl reads | the standard library only |
+
+[wg](wg) - listed with the machine's network, as its tunnels need Linux and root - checks a WireGuard peer's certificate with `CheckCert`, by the same code as `ca`: the two share `internal/pki`, go-net's own base for keys and certificate checks, which programs cannot import. Both use Go's `crypto/x509` and `crypto/tls` for everything those already do - chains, names, uses, hosts - and add only what Go leaves out: a CA that issues and revokes, CRLs checked on the receiving side, and certificates for WireGuard (X25519) keys. How to report a vulnerability, and how go-net is watched: [SECURITY.md](SECURITY.md).
 
 More modules come as shint's other commands move here: Wake-on-LAN, NTP, TLS certificate checks, sockets.
 
