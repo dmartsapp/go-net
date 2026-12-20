@@ -99,6 +99,40 @@ openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout web.
   -subj /CN=web.dmarts.app -addext subjectAltName=DNS:web.dmarts.app -out web.csr
 ```
 
+## Kubernetes users
+
+Kubernetes takes a client certificate's common name as the user and its organizations as the user's groups. A request for one is an ordinary request, made with a new key that stays on the user's machine. Never use a CA's key for it: the certificate would carry the CA's public key, and using it would mean handing the CA's private key to kubectl.
+
+```go
+key, err := ca.NewKey()                                       // P-256: every Kubernetes version takes it
+csr, err := ca.NewRequest(key, "farhan",                      // CN: the user
+	ca.Subject(pkix.Name{Organization: []string{"devsecops"}})) // O: its groups
+kp, err := ca.KeyPEM(key)                                     // farhan.key, 0600; csr to farhan.csr
+```
+
+The API server trusts client certificates only from its own client CA (`--client-ca-file`), so the cluster signs the request, not a CA of yours. What the certificate may do is set there too, in `usages`, not in the request; `kubernetes.io/kube-apiserver-client` needs `client auth`:
+
+```bash
+cat <<EOF | kubectl apply -f -
+apiVersion: certificates.k8s.io/v1
+kind: CertificateSigningRequest
+metadata:
+  name: farhan
+spec:
+  request: $(base64 < farhan.csr | tr -d '\n')
+  signerName: kubernetes.io/kube-apiserver-client
+  usages: ["client auth"]
+  expirationSeconds: 7776000   # 90 days
+EOF
+kubectl certificate approve farhan
+kubectl get csr farhan -o jsonpath='{.status.certificate}' | base64 -d > farhan.crt
+kubectl config set-credentials farhan --client-certificate=farhan.crt --client-key=farhan.key --embed-certs
+```
+
+From a Go program, client-go's [`util/certificate/csr`](https://pkg.go.dev/k8s.io/client-go/util/certificate/csr) does the same: `RequestCertificateWithContext` creates the request from `csr` and `key`, and `WaitForCertificate` returns the certificate once it is approved. ca does not wrap it, so it stays free of Kubernetes' dependencies.
+
+A name like `farhan` is also a valid host name, so the request carries it as a DNS name as well; Kubernetes ignores that. `system:node:worker1` and other names with a colon are the common name only.
+
 ## WireGuard keys
 
 A WireGuard key is X25519: it cannot sign, so it cannot make a request either. `IssueFor` certifies the public key it is handed, for a name and the peer's tunnel address. The certificate's only key usage is key agreement, so it is no TLS certificate. A peer checks it with [wg](../wg)'s `CheckCert`, which takes the key and the addresses from it.

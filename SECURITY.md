@@ -4,7 +4,7 @@ go-net is a set of Go modules for checking and configuring networks - and, in th
 
 ## Supported versions
 
-Each module is versioned on its own (`ca/v0.6.0`, `ping/v0.3.2`, ...). **Fixes go into a new release of the module, after its latest tag.** Every module is at v0, so there are no backports: move to the module's latest version (`go get github.com/dmartsapp/go-net/<module>@latest`).
+Each module is versioned on its own (`ca/v0.7.0`, `ping/v0.3.2`, ...). **Fixes go into a new release of the module, after its latest tag.** Every module is at v0, so there are no backports: move to the module's latest version (`go get github.com/dmartsapp/go-net/<module>@latest`).
 
 Older versions stay on the Go module proxy and are never deleted, so a program pinned to one keeps building - but they are not patched. A version found to be affected by a vulnerability is named in the advisory, with the version that fixes it.
 
@@ -37,7 +37,7 @@ The modules use the Go standard library and `golang.org/x/net` and `golang.org/x
 |---|---|---|
 | Every change | `govulncheck`, golangci-lint with gosec, the tests (fuzz tests over their seeds), each module's exported API against its latest tag - for every module, on Linux, macOS and Windows | the change does not go in |
 | Every change | every fuzz test on generated input, 10 seconds each (`make fuzz`; longer runs by hand) | the change does not go in; the failing input is kept as a seed with the fix |
-| **Every day** (06:17 UTC) | `govulncheck` over every module, on `main` and at its latest tag - what a program importing go-net gets today | an issue per vulnerability go-net's code calls, and the maintainer is told |
+| **Every day** (06:17 UTC) | `govulncheck` over every module, on `main` and at its latest tag - what a program importing go-net gets today | an issue per vulnerability go-net's code calls, and Farhan Sabbir is told |
 | Any time | your private report (above) | an answer, a fix, an advisory |
 
 The fuzz tests cover what go-net parses from others: netlink messages and the certificate code's keys, certificates, revocation lists, certificate requests and names.
