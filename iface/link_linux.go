@@ -22,6 +22,7 @@ const (
 	iflaIPTunTTL         = 4  // IFLA_IPTUN_TTL
 	iflaIPTunCollectMeta = 19 // IFLA_IPTUN_COLLECT_METADATA
 	vethInfoPeer         = 1  // VETH_INFO_PEER
+	nl80211CmdGetWiphy   = 1  // NL80211_CMD_GET_WIPHY
 )
 
 func ifinfomsg(index int, flags, change uint32) []byte {
@@ -247,7 +248,8 @@ func DeleteAsRoot(name string) error {
 }
 
 // List returns every interface in the network namespace, in index order,
-// with its kind ([Link.Kind]) and its addresses ([Link.Addrs]). It needs no
+// with its kind ([Link.Kind]: a virtual one's driver, or "loopback" or
+// "ethernet") and its addresses ([Link.Addrs]). It needs no
 // privilege. It asks the kernel over netlink, twice whatever the number of
 // interfaces, so it sees interfaces with no address and ones that are down.
 func List() ([]Link, error) {
@@ -256,12 +258,47 @@ func List() ([]Link, error) {
 		return nil, err
 	}
 	var out []Link
+	wifi := -1 // whether there is a Wi-Fi radio: -1 not asked yet
 	for _, m := range msgs {
-		if l, ok := parse(m); ok {
-			out = append(out, l)
+		l, typ, ok := parse(m)
+		if !ok {
+			continue
 		}
+		if l.Kind == "" {
+			switch typ {
+			case syscall.ARPHRD_LOOPBACK:
+				l.Kind = "loopback"
+			case syscall.ARPHRD_ETHER:
+				if wifi < 0 {
+					wifi = wifiRadio()
+				}
+				if wifi == 0 {
+					l.Kind = "ethernet"
+				}
+			}
+		}
+		out = append(out, l)
 	}
 	return withAddrs(out)
+}
+
+// wifiRadio is 0 when this machine has no Wi-Fi radio in this network
+// namespace - no nl80211 generic netlink family, or one that lists no radio
+// (wiphy) - so an Ethernet-type interface with no virtual driver is wired
+// Ethernet. It is 1 when there is a radio, or it cannot tell: Wi-Fi
+// interfaces are Ethernet-type too, and telling them apart is not tested yet.
+func wifiRadio() int {
+	nl80211, err := netlink.GenlFamily("nl80211", 1)
+	if errors.Is(err, syscall.ENOENT) {
+		return 0
+	}
+	if err != nil {
+		return 1
+	}
+	if radios, err := nl80211.Do(nl80211CmdGetWiphy, true, nil); err == nil && len(radios) == 0 {
+		return 0
+	}
+	return 1
 }
 
 // ByName is the interface called name, exactly (case matters on Linux), with
@@ -280,11 +317,13 @@ func ByName(name string) (Link, error) {
 	return Link{}, syscall.ENODEV
 }
 
-func parse(m netlink.Message) (Link, bool) {
+// parse decodes one RTM_NEWLINK message, with the link's type (ARPHRD_*).
+func parse(m netlink.Message) (Link, uint16, bool) {
 	if m.Type != syscall.RTM_NEWLINK || len(m.Data) < syscall.SizeofIfInfomsg {
-		return Link{}, false
+		return Link{}, 0, false
 	}
 	d := m.Data
+	typ := netlink.Native.Uint16(d[2:4])
 	l := Link{Index: int(int32(netlink.Native.Uint32(d[4:8])))} //nolint:gosec // G115: ifi_index is a C int, read back as one
 	raw := netlink.Native.Uint32(d[8:12])
 	for _, f := range []struct {
@@ -316,7 +355,7 @@ func parse(m netlink.Message) (Link, bool) {
 			}
 		}
 	}
-	return l, l.Name != ""
+	return l, typ, l.Name != ""
 }
 
 func allZero(b []byte) bool {

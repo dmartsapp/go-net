@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/dmartsapp/go-net/iface.svg)](https://pkg.go.dev/github.com/dmartsapp/go-net/iface)
 
-Network interfaces: finding one and picking the address to send from, and listing them all with their kind and addresses, on every system, as any user. On Linux it also creates and changes them: dummy interfaces, veth pairs, IP-in-IP tunnels, MTU, hardware address, up and down, and removal. Part of [go-net](https://github.com/dmartsapp/go-net); how [shint](https://github.com/dmartsapp/shint)'s `--interface` works, and what [theLB](https://github.com/dmartsapp/thelb) builds its interfaces with. Depends on go-net's [netlink](../netlink) and [addr](../addr).
+Network interfaces: finding one and picking the address to send from, and listing them all with their kind and addresses, on every system, as any user. On Linux it also creates and changes them: dummy interfaces, veth pairs, IP-in-IP tunnels, MTU, hardware address, up and down, and removal. Part of [go-net](https://github.com/dmartsapp/go-net); how [shint](https://github.com/dmartsapp/shint)'s `--interface` works, and what [theLB](https://github.com/dmartsapp/thelb) builds its interfaces with. Depends on go-net's [netlink](../netlink) and [addr](../addr), and on `golang.org/x/net` and `x/sys` (the BSDs, Windows).
 
 ```bash
 go get github.com/dmartsapp/go-net/iface@latest
@@ -15,7 +15,7 @@ Functions that end in **`AsRoot`** need root (CAP_NET_ADMIN), and they are the o
 | Function | Needs | Linux | macOS, BSDs, Windows |
 |---|---|---|---|
 | `Find`, `Interface.SourceFor` | any user | ✓ | ✓ |
-| `List`, `ByName` | any user | ✓ (with kind and addresses) | ✓ (with addresses, without kind) |
+| `List`, `ByName` | any user | ✓ (with kind and addresses) | ✓ (with kind where the system says it, and addresses) |
 | `AddDummyAsRoot` | root | ✓ | unsupported |
 | `AddVethAsRoot` | root | ✓ | unsupported |
 | `AddIPIPAsRoot`, `AddIPIPExternalAsRoot` | root | ✓ | unsupported |
@@ -45,7 +45,7 @@ r := &dns.Resolver{Source: ifc.SourceFor}            // go-net/dns
 links, err := iface.List()
 for _, l := range links {
 	fmt.Println(l.Index, l.Name, l.Kind, l.Flags, l.MTU, l.HardwareAddr)
-	// Kind, on Linux: "dummy", "veth", "ipip", "bridge", ...; "" for a physical one
+	// Kind: "ethernet", "wifi", "loopback", "bridge", "veth", ... (see below)
 	for _, a := range l.Addrs {
 		fmt.Println("  ", a.Prefix) // 192.168.1.5/24, fe80::1c2a:5bff:fe3e:9d01/64
 	}
@@ -53,7 +53,18 @@ for _, l := range links {
 l, err := iface.ByName("eth0") // syscall.ENODEV on Linux if there is none
 ```
 
-Every interface is listed, including those that are down or have no address (their `Addrs` is empty). Each address is an [`addr.Addr`](../addr): the address with its network's length and, on Linux, its label, flags and the lifetime left. On Linux, `List` asks the kernel twice, however many interfaces there are. On Solaris and illumos a logical interface (`net0:1`) is listed on its own, with its own addresses; `Find` folds them into the physical one.
+`Kind` is what the system says the interface is, in the same words everywhere. iface never guesses: where a system doesn't say, or says something not yet seen on a real machine of that system, `Kind` is `""`.
+
+| System | Kinds | From | `""` for |
+|---|---|---|---|
+| Linux | a virtual interface's driver (`veth`, `bridge`, `tun`, `ipip`, `dummy`, `wireguard`, `vlan`, ...), `loopback`, `ethernet` | the kernel (netlink) | an Ethernet-type interface on a machine with a Wi-Fi radio: Wi-Fi and wired are not told apart yet |
+| macOS | `loopback`, `ethernet` (USB adapters, virtual machines'), `wifi`, `thunderbolt`, `bridge`, `gif`, `stf`, `utun` | the kernel, as `ifconfig -v` prints `type:` | anything else |
+| FreeBSD, NetBSD | `loopback`, `ethernet` | the interface type, and the media to tell wired from Wi-Fi | anything else (bridges, VLANs, tunnels: not yet seen) |
+| OpenBSD | `loopback`, `ethernet`, `enc`, `pflog` | the same | anything else |
+| Windows | `loopback`, `ethernet` | the adapter type | anything else |
+| Solaris, illumos | `loopback` | the interface's flags | everything else: Solaris tells an interface's media only to programs with `net_rawaccess` |
+
+Every interface is listed, including those that are down or have no address (their `Addrs` is empty). Each address is an [`addr.Addr`](../addr): the address with its network's length and, on Linux, its label, flags and the lifetime left. On Linux, `List` asks the kernel the same few questions however many interfaces there are; on a 10-interface Linux machine it takes about 0.2 ms, and on a Mac with 32 interfaces about 0.7 ms. On Solaris and illumos a logical interface (`net0:1`) is listed on its own, with its own addresses; `Find` folds them into the physical one.
 
 ## Creating and changing (Linux, root)
 

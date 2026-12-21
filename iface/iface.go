@@ -13,8 +13,9 @@
 //	}
 //	p := &ping.Pinger{Count: 4, Source: ifc.SourceFor}
 //
-// List and ByName return every interface, with - on Linux - its kind (dummy,
-// veth, ipip, bridge, ...), as any user, everywhere.
+// List and ByName return every interface with its kind (ethernet, wifi,
+// loopback, bridge, veth, ...) where the system says it, and its addresses,
+// as any user, everywhere.
 //
 // On Linux it also creates and changes interfaces: dummy interfaces, veth
 // pairs, IP-in-IP tunnels (point-to-point, or one that takes tunnelled packets

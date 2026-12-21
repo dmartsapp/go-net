@@ -7,6 +7,8 @@ import (
 	"math"
 	"net"
 	"net/netip"
+	"os"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -233,5 +235,57 @@ func TestRootListAddrs(t *testing.T) {
 	}
 	if l, err := ByName("gonet0"); err != nil || len(l.Addrs) != len(up.Addrs) {
 		t.Errorf("ByName: %+v %v, List had %d addresses", l, err, len(up.Addrs))
+	}
+}
+
+// With no Wi-Fi radio, an interface backed by a device whose link
+// type is Ethernet (/sys/class/net/<name>/type 1) is "ethernet".
+func TestPhysicalEthernet(t *testing.T) {
+	if wifiRadio() != 0 {
+		t.Skip("this machine has a Wi-Fi radio: physical interfaces are \"\"")
+	}
+	links, err := List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range links {
+		typ, err := os.ReadFile("/sys/class/net/" + l.Name + "/type")
+		if err != nil || strings.TrimSpace(string(typ)) != "1" {
+			continue
+		}
+		if _, err := os.Stat("/sys/class/net/" + l.Name + "/device"); err != nil {
+			continue
+		}
+		if l.Kind != "ethernet" {
+			t.Errorf("%s: kind %q, want ethernet", l.Name, l.Kind)
+		}
+	}
+}
+
+// In a namespace of its own: the loopback, and interfaces made here, by the
+// driver that made them.
+func TestRootKinds(t *testing.T) {
+	testns.Enter(t)
+	if _, err := AddDummyAsRoot("gonet0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AddVethAsRoot("gonetv", Peer("gonetp")); err != nil {
+		t.Fatal(err)
+	}
+	links, err := List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"lo": "loopback", "gonet0": "dummy", "gonetv": "veth", "gonetp": "veth"}
+	for _, l := range links {
+		if w, ok := want[l.Name]; ok {
+			if l.Kind != w {
+				t.Errorf("%s: %q, want %q", l.Name, l.Kind, w)
+			}
+			delete(want, l.Name)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("not listed: %v", want)
 	}
 }

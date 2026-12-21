@@ -84,3 +84,11 @@ func prefixes(as []addr.Addr) []netip.Prefix {
 	}
 	return out
 }
+
+func BenchmarkList(b *testing.B) {
+	for b.Loop() {
+		if _, err := List(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

@@ -57,7 +57,7 @@ func ExampleLink() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	// Kind says what made an interface (Linux): the virtual ones.
+	// Kind says what an interface is; on Linux, a virtual one's driver.
 	for _, l := range links {
 		switch l.Kind {
 		case "veth", "bridge", "wireguard", "dummy", "ipip":

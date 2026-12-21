@@ -20,9 +20,20 @@ type Link struct {
 	// Name is the interface's name, as the system spells it.
 	Name string
 
-	// Kind is, on Linux, the driver of a virtual interface: "dummy", "veth",
-	// "ipip", "bridge", "wireguard", "vlan", ... It is "" for a physical
-	// interface and for loopback, and always "" on other systems.
+	// Kind is what the system says the interface is, in the same words on
+	// every system, or "" where the system does not say, or says something
+	// not yet seen on a real machine of that system (iface does not guess):
+	//
+	//   - Linux: the driver of a virtual interface ("veth", "bridge", "tun",
+	//     "ipip", "dummy", "wireguard", "vlan", ...); "loopback"; "ethernet"
+	//     for an Ethernet interface with no virtual driver - "" instead on a
+	//     machine with a Wi-Fi radio, where Wi-Fi and wired are not told
+	//     apart yet.
+	//   - macOS: "loopback", "ethernet" (USB adapters, virtual machines'),
+	//     "wifi", "thunderbolt", "bridge", "gif", "stf", "utun".
+	//   - FreeBSD, NetBSD: "loopback", "ethernet". OpenBSD also "enc", "pflog".
+	//   - Windows: "loopback", "ethernet".
+	//   - Solaris, illumos and others: "loopback".
 	Kind string
 
 	// Flags are the interface's state as the net package names it: up,
