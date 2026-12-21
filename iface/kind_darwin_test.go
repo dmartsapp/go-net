@@ -8,8 +8,8 @@ import (
 	"unsafe"
 )
 
-// What SIOCGIFTYPE reported on a Mac (macOS 27, 2026-12-21), and what
-// ifconfig -v there said of each.
+// What SIOCGIFTYPE reported on a Mac (macOS 27, 2026-12-21) and on
+// GitHub's macos-latest runner, and what ifconfig -v there said of each.
 func TestDarwinKind(t *testing.T) {
 	for _, c := range []struct {
 		name                   string
@@ -25,6 +25,8 @@ func TestDarwinKind(t *testing.T) {
 		{"en0 (Wi-Fi)", 6, 2, 3, "wifi"},
 		{"utun0", 1, 17, 0, "utun"},
 		{"vmenet0 (Ethernet)", 6, 2, 9, "ethernet"},
+		{"en0 on a CI runner (Ethernet)", 6, 2, 0, "ethernet"},
+		{"XHC12 on a CI runner (no type)", 1, 2, 1, ""},
 		{"an Ethernet subfamily not seen", 6, 2, 2, ""},
 		{"a family not seen", 135, 5, 0, ""},
 	} {

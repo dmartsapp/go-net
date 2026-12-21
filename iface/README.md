@@ -58,7 +58,7 @@ l, err := iface.ByName("eth0") // syscall.ENODEV on Linux if there is none
 | System | Kinds | From | `""` for |
 |---|---|---|---|
 | Linux | a virtual interface's driver (`veth`, `bridge`, `tun`, `ipip`, `dummy`, `wireguard`, `vlan`, ...), `loopback`, `ethernet` | the kernel (netlink) | an Ethernet-type interface on a machine with a Wi-Fi radio: Wi-Fi and wired are not told apart yet |
-| macOS | `loopback`, `ethernet` (USB adapters, virtual machines'), `wifi`, `thunderbolt`, `bridge`, `gif`, `stf`, `utun` | the kernel, as `ifconfig -v` prints `type:` | anything else |
+| macOS | `loopback`, `ethernet` (built in, USB adapters, virtual machines'), `wifi`, `thunderbolt`, `bridge`, `gif`, `stf`, `utun` | the kernel, as `ifconfig -v` prints `type:` | anything else |
 | FreeBSD, NetBSD | `loopback`, `ethernet` | the interface type, and the media to tell wired from Wi-Fi | anything else (bridges, VLANs, tunnels: not yet seen) |
 | OpenBSD | `loopback`, `ethernet`, `enc`, `pflog` | the same | anything else |
 | Windows | `loopback`, `ethernet` | the adapter type | anything else |

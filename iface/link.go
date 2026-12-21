@@ -29,7 +29,7 @@ type Link struct {
 	//     for an Ethernet interface with no virtual driver - "" instead on a
 	//     machine with a Wi-Fi radio, where Wi-Fi and wired are not told
 	//     apart yet.
-	//   - macOS: "loopback", "ethernet" (USB adapters, virtual machines'),
+	//   - macOS: "loopback", "ethernet" (built in, USB adapters, virtual machines'),
 	//     "wifi", "thunderbolt", "bridge", "gif", "stf", "utun".
 	//   - FreeBSD, NetBSD: "loopback", "ethernet". OpenBSD also "enc", "pflog".
 	//   - Windows: "loopback", "ethernet".

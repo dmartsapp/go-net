@@ -35,6 +35,7 @@ const (
 	familyGIF        = 10
 	familySTF        = 12
 	familyUTUN       = 17
+	subfamilyNone    = 0
 	subfamilyUSB     = 1
 	subfamilyWiFi    = 3
 	subfamilyThunder = 4
@@ -77,7 +78,7 @@ func darwinKind(ift, family, subfamily uint32) string {
 			return "wifi"
 		case subfamilyThunder:
 			return "thunderbolt"
-		case subfamilyUSB, subfamilyVMNet:
+		case subfamilyNone, subfamilyUSB, subfamilyVMNet:
 			return "ethernet"
 		}
 	}
