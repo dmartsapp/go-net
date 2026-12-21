@@ -182,10 +182,10 @@ func ExampleSocketError() {
 }
 
 func ExampleSocketError_Error() {
-	e := &ping.SocketError{Family: "IPv4", RawErr: syscall.EPERM}
-	fmt.Println(e)
+	e := &ping.SocketError{Family: "IPv4", RawErr: syscall.EACCES}
+	fmt.Println(e) // the error's own text, in the system's words
 	// Output:
-	// cannot open an ICMP socket for IPv4: operation not permitted
+	// cannot open an ICMP socket for IPv4: permission denied
 }
 
 func ExampleSocketError_Unwrap() {

@@ -144,13 +144,14 @@ func TestICMPErrorText(t *testing.T) {
 
 func TestSocketErrorText(t *testing.T) {
 	e := &SocketError{Family: "IPv4", Err: syscall.EPROTONOSUPPORT, RawErr: syscall.EPERM}
-	if got, want := e.Error(), "cannot open an ICMP socket for IPv4: protocol not supported; raw socket: operation not permitted"; got != want {
+	// The system's own words for each error: Solaris says "not owner" for EPERM.
+	if got, want := e.Error(), "cannot open an ICMP socket for IPv4: "+syscall.EPROTONOSUPPORT.Error()+"; raw socket: "+syscall.EPERM.Error(); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	if !errors.Is(e, syscall.EPROTONOSUPPORT) || !errors.Is(e, syscall.EPERM) {
 		t.Error("errors.Is does not find the system errors")
 	}
-	if got := (&SocketError{Family: "IPv6", RawErr: syscall.EPERM}).Error(); got != "cannot open an ICMP socket for IPv6: operation not permitted" {
+	if got := (&SocketError{Family: "IPv6", RawErr: syscall.EPERM}).Error(); got != "cannot open an ICMP socket for IPv6: "+syscall.EPERM.Error() {
 		t.Errorf("raw only: %q", got)
 	}
 }
