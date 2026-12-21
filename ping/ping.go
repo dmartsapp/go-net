@@ -153,7 +153,10 @@ func (r Reply) String() string {
 // Count times the number of distinct addresses, and the error is nil even if
 // every request was lost. A failed request is a [Reply] whose Err is set, not
 // an error of Run; a family whose socket cannot be opened gives each of its
-// requests a [*SocketError] while other families are still pinged.
+// requests a [*SocketError] while other families are still pinged. When no
+// address can be pinged at all (no socket could be opened, or Source refused
+// every one), every request ends at once with its error: Run returns without
+// waiting out the intervals between them.
 //
 // When ctx ends first (always, with Count 0), Run returns at once with the
 // requests that had finished and ctx's error (context.Canceled or
@@ -366,6 +369,14 @@ func (r *run) deliver(evs ...event) bool {
 }
 
 func (r *run) loop(ctx context.Context) ([]Reply, error) {
+	if ctx.Err() == nil && r.p.Count > 0 && r.nothingToSend() {
+		// Each request would end at once with the error found when the run
+		// was opened; the intervals between them would wait for nothing.
+		for round := 1; round <= r.p.Count; round++ {
+			r.send(round)
+		}
+		return r.replies, nil
+	}
 	sending := true
 	round := 0
 	next := time.Now()
@@ -422,6 +433,17 @@ func (r *run) loop(ctx context.Context) ([]Reply, error) {
 		case <-timer.C:
 		}
 	}
+}
+
+// nothingToSend is whether no target can be sent to: each has the error found
+// when the run was opened, Source's or its socket's.
+func (r *run) nothingToSend() bool {
+	for _, t := range r.targets {
+		if t.err == nil && t.sock.err == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // flooding is whether rounds go as fast as they are answered (a negative

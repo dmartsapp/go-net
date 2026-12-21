@@ -264,3 +264,44 @@ func TestFloodDoesNotWaitForTimeouts(t *testing.T) {
 		t.Errorf("got %d replies, want 20", len(replies))
 	}
 }
+
+// When nothing can be sent, the requests end at once, not one interval apart
+// (issue #14).
+func TestNothingToSendDoesNotWait(t *testing.T) {
+	refuse := func(netip.Addr) (netip.Addr, error) { return loopback6, nil } // the wrong family for loopback4
+	for _, interval := range []time.Duration{time.Second, -1} {
+		p := &Pinger{Count: 5, Interval: interval, Source: refuse}
+		start := time.Now()
+		replies, err := p.Run(context.Background(), loopback4)
+		if took := time.Since(start); took > 200*time.Millisecond {
+			t.Errorf("Interval %v: 5 requests that cannot be sent took %v, want no waiting", interval, took)
+		}
+		if err != nil || len(replies) != 5 {
+			t.Fatalf("Interval %v: Run = %d replies, %v; want 5 replies", interval, len(replies), err)
+		}
+		for i, r := range replies {
+			if r.Err == nil || r.Seq != i+1 {
+				t.Errorf("Interval %v: reply %d = %+v, want Seq %d with the error", interval, i, r, i+1)
+			}
+		}
+	}
+}
+
+// One address that can be pinged keeps the pacing for all of them.
+func TestSomethingToSendKeepsThePace(t *testing.T) {
+	src := func(a netip.Addr) (netip.Addr, error) {
+		if a == loopback6 {
+			return loopback4, nil // the wrong family: this one cannot be sent
+		}
+		return netip.Addr{}, nil
+	}
+	p := &Pinger{Count: 3, Interval: 200 * time.Millisecond, Timeout: 2 * time.Second, Source: src}
+	start := time.Now()
+	replies := runOrSkip(t, p, loopback4, loopback6)
+	if took := time.Since(start); took < 400*time.Millisecond {
+		t.Errorf("3 rounds 200ms apart took %v, want at least 400ms", took)
+	}
+	if len(replies) != 6 {
+		t.Fatalf("got %d replies, want 6: %v", len(replies), replies)
+	}
+}
