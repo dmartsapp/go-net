@@ -5,6 +5,7 @@ package netlink
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -73,15 +74,23 @@ func (c *Conn) send(r Request) (uint32, error) {
 	return s, nil
 }
 
+// scratch holds 64 KiB read buffers, shared by every Conn: a read lands in
+// one, and only the bytes the kernel sent are kept, so a 20-byte "done" costs
+// 20 bytes, not 64 KiB.
+var scratch = sync.Pool{New: func() any { b := make([]byte, 1<<16); return &b }}
+
 func (c *Conn) receive() ([]syscall.NetlinkMessage, error) {
-	// A new buffer for every read: the messages kept from one read point
-	// into it, and the next read must not overwrite them.
-	buf := make([]byte, 1<<16)
-	n, _, err := syscall.Recvfrom(c.fd, buf, 0)
+	sp := scratch.Get().(*[]byte)
+	n, _, err := syscall.Recvfrom(c.fd, *sp, 0)
 	if err != nil {
+		scratch.Put(sp)
 		return nil, fmt.Errorf("netlink: %w", err)
 	}
-	msgs, err := syscall.ParseNetlinkMessage(buf[:n])
+	// A buffer of its own for what was read: the messages kept from one read
+	// point into it, and the next read must not overwrite them.
+	buf := append([]byte(nil), (*sp)[:n]...)
+	scratch.Put(sp)
+	msgs, err := syscall.ParseNetlinkMessage(buf)
 	if err != nil {
 		return nil, fmt.Errorf("netlink: %w", err)
 	}
