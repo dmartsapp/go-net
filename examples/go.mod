@@ -10,7 +10,7 @@ require (
 	github.com/dmartsapp/go-net/ipvs v0.0.0-00010101000000-000000000000
 	github.com/dmartsapp/go-net/multipath v0.0.0
 	github.com/dmartsapp/go-net/neigh v0.0.0-00010101000000-000000000000
-	github.com/dmartsapp/go-net/netlink v0.3.0
+	github.com/dmartsapp/go-net/netlink v0.3.3
 	github.com/dmartsapp/go-net/ping v0.0.0
 	github.com/dmartsapp/go-net/raft v0.0.0
 	github.com/dmartsapp/go-net/route v0.3.0
