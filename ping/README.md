@@ -32,7 +32,8 @@ Pinging 1.1.1.1 three times prints:
 
 - **`Run` can be stopped.** When its context ends (Ctrl+C, a deadline), `Run` returns at once with every request that had finished.
 - **Requests go out on time,** one round every `Interval` to every address, whether or not earlier ones were answered, as `ping(8)` does. `Jitter` adds a random wait to each interval.
-- **A negative `Interval` floods, as `ping -f`:** each round goes as soon as the one before is answered, and at most `FloodInterval` (10 ms) after it, so a fast host is pinged as fast as it answers without overrunning the system's socket buffers. (macOS limits ICMPv6 echo replies to a few hundred a second, even from `::1`, so an IPv6 flood there loses some.)
+- **A negative `Interval` floods, as `ping -f`:** each round goes as soon as the one before is answered, and at most `FloodInterval` (10 ms) after it, so a fast host is pinged as fast as it answers without overrunning the system's socket buffers. (macOS limits ICMPv6 echo replies to a few hundred a second, even from `::1`, and FreeBSD all its echo replies, to `net.inet.icmp.icmplim` (200) a second, so a flood there loses some.)
+- **When nothing can be sent, `Run` does not wait.** If no address can be pinged at all - no ICMP socket could be opened, or `Source` refused every one - each request ends at once with its error, instead of one interval apart.
 - **Times are measured with the system's finest clock**, so a loopback ping shows `0.193ms`, not `0ms`.
 - **`HopLimit`** sets the TTL / hop limit of the requests; **`Source`** picks the local address to send from for each destination (go-net/iface gives one from an interface).
 
@@ -53,7 +54,8 @@ Pinging 1.1.1.1 three times prints:
 | Linux, Android | ICMP datagram socket | yes, for the groups in `net.ipv4.ping_group_range` (most distributions allow all) | yes | yes (read from the socket's error queue) | Debian 13 (Linux 6.12); CI on Ubuntu |
 | macOS, iOS | ICMP datagram socket | yes | yes | yes | macOS 27; CI on macOS |
 | Windows | raw socket | yes: it needs no administrator there | no | where the system delivers them | CI on Windows Server, as administrator; not yet as a normal user |
-| FreeBSD, NetBSD, OpenBSD, DragonFly, Solaris, illumos, AIX | raw socket | **no**: they have no unprivileged ICMP socket, so only root can ping, as with their own `ping(8)` | yes | yes | not yet |
+| FreeBSD, NetBSD, OpenBSD, DragonFly | raw socket | **no**: they have no unprivileged ICMP socket, so only root can ping, as with their own `ping(8)` | yes | yes | FreeBSD 14.4, NetBSD 11.1 and OpenBSD 8.0, as root and as a normal user |
+| Solaris, illumos, AIX | raw socket | **no**, as above | not on Solaris 11.4 ([#16](https://github.com/dmartsapp/go-net/issues/16)) | yes | Solaris 11.4 as root and as a normal user; OmniOS r151060 as a normal user |
 
 When the datagram socket is refused, `Run` tries a raw socket, which works for a process that has the privilege (root, or `CAP_NET_RAW` on Linux). `Run` never asks for privileges. `Pinger.Raw` skips the datagram socket.
 
