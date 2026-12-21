@@ -107,7 +107,11 @@ func (r *Resolver) resolver() *net.Resolver {
 		if err := bindSource(&d, network, server, r.Source); err != nil {
 			return nil, err
 		}
-		return d.DialContext(ctx, network, server)
+		conn, err := d.DialContext(ctx, network, server)
+		if err == nil {
+			reportUnreachable(conn)
+		}
+		return conn, err
 	}}
 }
 

@@ -303,6 +303,7 @@ func (c *Client) udpExchange(ctx context.Context, server netip.AddrPort, req dns
 		return dnsmessage.Message{}, err
 	}
 	defer func() { _ = conn.Close() }()
+	reportUnreachable(conn)
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stop()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
@@ -314,6 +315,7 @@ func (c *Client) udpExchange(ctx context.Context, server netip.AddrPort, req dns
 	for {
 		n, err := conn.Read(buf)
 		if err != nil {
+			err = unreachable(err)
 			if ignored > 0 {
 				return dnsmessage.Message{}, fmt.Errorf("%s (ignored %d reply(ies) that did not answer this question)", ShortError(err), ignored)
 			}

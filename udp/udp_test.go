@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/netip"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -66,12 +65,21 @@ func TestOpen(t *testing.T) {
 
 func TestClosed(t *testing.T) {
 	r := (&Prober{Timeout: time.Second}).Probe(context.Background(), closedPort(t))
-	want := Closed
-	if runtime.GOOS == "windows" {
-		want = OpenFiltered // Windows does not report port unreachable on UDP sockets
+	if r.State != Closed || r.Err != nil {
+		t.Fatalf("%+v, want %v", r, Closed)
 	}
-	if r.State != want || r.Err != nil {
-		t.Fatalf("%+v, want %v", r, want)
+}
+
+// A closed port says so for its own probe only: the next probe, to a port
+// that answers, is open (each probe has a socket of its own).
+func TestClosedThenOpen(t *testing.T) {
+	p := &Prober{Timeout: time.Second}
+	if r := p.Probe(context.Background(), closedPort(t)); r.State != Closed {
+		t.Fatalf("closed port: %+v", r)
+	}
+	dst := server(t, func(b []byte) []byte { return b })
+	if r := p.Probe(context.Background(), dst); r.State != Open {
+		t.Fatalf("open port after a closed one: %+v", r)
 	}
 }
 

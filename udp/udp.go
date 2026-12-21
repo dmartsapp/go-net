@@ -236,6 +236,7 @@ func (p *Prober) probe(ctx context.Context, dst netip.AddrPort, payload []byte) 
 		return r
 	}
 	defer func() { _ = conn.Close() }()
+	reportUnreachable(conn)
 	if a, ok := conn.LocalAddr().(*net.UDPAddr); ok {
 		local := a.AddrPort()
 		r.Local = netip.AddrPortFrom(local.Addr().Unmap(), local.Port())
