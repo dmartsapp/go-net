@@ -243,7 +243,13 @@ func TestFloodLosesNothing(t *testing.T) {
 		// second; its log says "Limiting ICMPv6 echo reply output"), even to itself.
 		t.Skip("FreeBSD limits ICMP echo replies to a few hundred a second, even on loopback")
 	}
-	slow := func(Reply) { time.Sleep(20 * time.Microsecond) } // a caller printing each line
+	// A caller printing each line: 20 µs of work. Not a sleep, which lasts a
+	// whole clock tick (10 ms or more) on OpenBSD and NetBSD.
+	slow := func(Reply) {
+		for start := time.Now(); time.Since(start) < 20*time.Microsecond; {
+			runtime.Gosched()
+		}
+	}
 	for _, addr := range []netip.Addr{loopback4, loopback6} {
 		if addr.Is6() && runtime.GOOS == "darwin" {
 			continue // macOS limits ICMPv6 echo replies to a few hundred a second, even to ::1
