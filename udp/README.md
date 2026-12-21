@@ -25,7 +25,7 @@ fmt.Println(udp.Summarize(results))
 UDP has no handshake, so a probe tells three things apart, as a UDP port scanner does:
 
 - **open:** a reply came back; `Result.Reply` holds it.
-- **closed:** the host answered with an ICMP "port unreachable": nothing listens. Windows does not report it, so there a closed port shows as open|filtered.
+- **closed:** the host answered with an ICMP "port unreachable": nothing listens. On every system, Windows included from v0.3.2; before, Go turned the report off there and a closed port showed as open|filtered.
 - **open|filtered:** nothing came back in time. Many UDP services ignore input they do not understand, so this cannot be told from a firewall dropping the datagram.
 
 A probe that could not be made at all is **failed**, with `Result.Err` saying why.

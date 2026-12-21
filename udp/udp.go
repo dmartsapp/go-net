@@ -119,8 +119,7 @@ const (
 	// Open: a reply came back.
 	Open State = iota
 	// Closed: the host answered with an ICMP "port unreachable": nothing
-	// listens. Windows does not report it, so there a closed port shows as
-	// OpenFiltered.
+	// listens. On every system, Windows included (from v0.3.2).
 	Closed
 	// OpenFiltered: nothing came back in time. Many UDP services do not answer
 	// input they do not understand, so this cannot be told from a firewall
