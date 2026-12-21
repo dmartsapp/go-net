@@ -3,7 +3,7 @@ module github.com/dmartsapp/go-net/wg
 go 1.27.5
 
 require (
-	github.com/dmartsapp/go-net/addr v0.3.1
+	github.com/dmartsapp/go-net/addr v0.3.3
 	github.com/dmartsapp/go-net/iface v0.3.2
 	github.com/dmartsapp/go-net/internal/pki v0.1.0
 	github.com/dmartsapp/go-net/netlink v0.3.0

@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/dmartsapp/go-net/addr"
 	"github.com/dmartsapp/go-net/iface/internal/testns"
 )
 
@@ -170,5 +171,67 @@ func TestIndexOutOfRangeIsRefusedBeforeAnythingIsSent(t *testing.T) {
 		if _, err := add("no-such-if0", c, nil); !errors.Is(err, errIndex) {
 			t.Errorf("index %d, peer index %d: %v", c.index, c.peerIndex, err)
 		}
+	}
+}
+
+// A down interface with no address is listed, with no Addrs; the addresses
+// put on an interface come back on it, with their lengths and, for IPv4, the
+// label.
+func TestRootListAddrs(t *testing.T) {
+	testns.Enter(t)
+	if _, err := AddDummyAsRoot("gonetd", Down); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AddDummyAsRoot("gonet0"); err != nil {
+		t.Fatal(err)
+	}
+	want := []netip.Prefix{netip.MustParsePrefix("192.0.2.10/24"), netip.MustParsePrefix("198.51.100.1/32")}
+	if testns.IPv6() {
+		want = append(want, netip.MustParsePrefix("2001:db8::10/64"))
+	}
+	for _, p := range want {
+		opts := []addr.Option{addr.On("gonet0")}
+		if p.Addr().Is6() {
+			opts = append(opts, addr.NoDAD)
+		}
+		if err := addr.AddAsRoot(p, opts...); err != nil {
+			t.Fatal(p, err)
+		}
+	}
+	list, err := List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var down, up *Link
+	for i := range list {
+		switch list[i].Name {
+		case "gonetd":
+			down = &list[i]
+		case "gonet0":
+			up = &list[i]
+		}
+	}
+	if down == nil || down.Flags&net.FlagUp != 0 || len(down.Addrs) != 0 {
+		t.Errorf("the down one: %+v", down)
+	}
+	if up == nil {
+		t.Fatal("gonet0 not listed")
+	}
+	got := map[netip.Prefix]addr.Addr{}
+	for _, a := range up.Addrs {
+		got[a.Prefix] = a
+	}
+	for _, p := range want {
+		a, ok := got[p]
+		if !ok {
+			t.Errorf("%v missing from %+v", p, up.Addrs)
+			continue
+		}
+		if a.Index != up.Index || a.Interface != "gonet0" || (p.Addr().Is4() && a.Label != "gonet0") {
+			t.Errorf("%v: %+v", p, a)
+		}
+	}
+	if l, err := ByName("gonet0"); err != nil || len(l.Addrs) != len(up.Addrs) {
+		t.Errorf("ByName: %+v %v, List had %d addresses", l, err, len(up.Addrs))
 	}
 }

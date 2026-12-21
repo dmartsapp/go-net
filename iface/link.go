@@ -3,6 +3,8 @@ package iface
 import (
 	"net"
 	"net/netip"
+
+	"github.com/dmartsapp/go-net/addr"
 )
 
 // This file: listing interfaces with their kind, and - on Linux, as root -
@@ -33,6 +35,37 @@ type Link struct {
 	// HardwareAddr is the interface's MAC address; nil for interfaces without
 	// one (loopback on Linux, tunnels, WireGuard).
 	HardwareAddr net.HardwareAddr
+
+	// Addrs are the interface's IP addresses, each with its network's length
+	// (192.0.2.10/24), as [addr.List] reports them: on Linux also each one's
+	// label, flags and the lifetime left. Empty for an interface with no
+	// address, as one that is down often is. On Solaris and illumos a logical
+	// interface (net0:1) is a Link of its own, with its own addresses.
+	Addrs []addr.Addr
+}
+
+// withAddrs fills in each link's Addrs from one [addr.List]. An address
+// belongs to the link with its index, and - where the system names the
+// interface an address is on - its name, so a logical interface's addresses
+// stay its own.
+func withAddrs(links []Link) ([]Link, error) {
+	all, err := addr.List()
+	if err != nil {
+		return nil, err
+	}
+	// Several links share an index on Solaris and illumos (net0, net0:1).
+	byIndex := make(map[int][]int, len(links))
+	for i, l := range links {
+		byIndex[l.Index] = append(byIndex[l.Index], i)
+	}
+	for _, a := range all {
+		for _, i := range byIndex[a.Index] {
+			if a.Interface == "" || a.Interface == links[i].Name {
+				links[i].Addrs = append(links[i].Addrs, a)
+			}
+		}
+	}
+	return links, nil
 }
 
 // Option changes how the Add functions create an interface. Every one is

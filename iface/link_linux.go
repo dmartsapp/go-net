@@ -247,8 +247,9 @@ func DeleteAsRoot(name string) error {
 }
 
 // List returns every interface in the network namespace, in index order,
-// with its kind ([Link.Kind]). It needs no privilege. It asks the kernel over
-// netlink, so it sees interfaces with no address and ones that are down.
+// with its kind ([Link.Kind]) and its addresses ([Link.Addrs]). It needs no
+// privilege. It asks the kernel over netlink, twice whatever the number of
+// interfaces, so it sees interfaces with no address and ones that are down.
 func List() ([]Link, error) {
 	msgs, err := netlink.Execute(netlink.Route, netlink.Request{Type: syscall.RTM_GETLINK, Flags: netlink.FlagDump, Body: ifinfomsg(0, 0, 0)})
 	if err != nil {
@@ -260,11 +261,11 @@ func List() ([]Link, error) {
 			out = append(out, l)
 		}
 	}
-	return out, nil
+	return withAddrs(out)
 }
 
 // ByName is the interface called name, exactly (case matters on Linux), with
-// its kind. It needs no privilege. A name that is no interface fails with
+// its kind and addresses. It needs no privilege. A name that is no interface fails with
 // syscall.ENODEV.
 func ByName(name string) (Link, error) {
 	list, err := List()

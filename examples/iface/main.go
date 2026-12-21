@@ -55,6 +55,9 @@ func main() {
 		if links, err = iface.List(); err == nil {
 			for _, l := range links {
 				fmt.Printf("%d\t%s\t%s\t%s\tmtu %d\t%s\n", l.Index, l.Name, kind(l.Kind), l.Flags, l.MTU, l.HardwareAddr)
+				for _, a := range l.Addrs {
+					fmt.Printf("\t%s\n", a.Prefix)
+				}
 			}
 		}
 	case "find":

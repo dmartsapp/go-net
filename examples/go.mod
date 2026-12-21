@@ -3,7 +3,7 @@ module github.com/dmartsapp/go-net/examples
 go 1.27.5
 
 require (
-	github.com/dmartsapp/go-net/addr v0.3.1
+	github.com/dmartsapp/go-net/addr v0.3.3
 	github.com/dmartsapp/go-net/ca v0.0.0
 	github.com/dmartsapp/go-net/dns v0.0.0
 	github.com/dmartsapp/go-net/iface v0.3.2

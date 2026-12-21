@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/dmartsapp/go-net/iface.svg)](https://pkg.go.dev/github.com/dmartsapp/go-net/iface)
 
-Network interfaces: finding one and picking the address to send from, and listing them all with their kind, on every system, as any user. On Linux it also creates and changes them: dummy interfaces, veth pairs, IP-in-IP tunnels, MTU, hardware address, up and down, and removal. Part of [go-net](https://github.com/dmartsapp/go-net); how [shint](https://github.com/dmartsapp/shint)'s `--interface` works, and what [theLB](https://github.com/dmartsapp/thelb) builds its interfaces with. Depends on go-net's [netlink](../netlink).
+Network interfaces: finding one and picking the address to send from, and listing them all with their kind and addresses, on every system, as any user. On Linux it also creates and changes them: dummy interfaces, veth pairs, IP-in-IP tunnels, MTU, hardware address, up and down, and removal. Part of [go-net](https://github.com/dmartsapp/go-net); how [shint](https://github.com/dmartsapp/shint)'s `--interface` works, and what [theLB](https://github.com/dmartsapp/thelb) builds its interfaces with. Depends on go-net's [netlink](../netlink) and [addr](../addr).
 
 ```bash
 go get github.com/dmartsapp/go-net/iface@latest
@@ -15,7 +15,7 @@ Functions that end in **`AsRoot`** need root (CAP_NET_ADMIN), and they are the o
 | Function | Needs | Linux | macOS, BSDs, Windows |
 |---|---|---|---|
 | `Find`, `Interface.SourceFor` | any user | ✓ | ✓ |
-| `List`, `ByName` | any user | ✓ (with kind) | ✓ (without kind) |
+| `List`, `ByName` | any user | ✓ (with kind and addresses) | ✓ (with addresses, without kind) |
 | `AddDummyAsRoot` | root | ✓ | unsupported |
 | `AddVethAsRoot` | root | ✓ | unsupported |
 | `AddIPIPAsRoot`, `AddIPIPExternalAsRoot` | root | ✓ | unsupported |
@@ -46,9 +46,14 @@ links, err := iface.List()
 for _, l := range links {
 	fmt.Println(l.Index, l.Name, l.Kind, l.Flags, l.MTU, l.HardwareAddr)
 	// Kind, on Linux: "dummy", "veth", "ipip", "bridge", ...; "" for a physical one
+	for _, a := range l.Addrs {
+		fmt.Println("  ", a.Prefix) // 192.168.1.5/24, fe80::1c2a:5bff:fe3e:9d01/64
+	}
 }
 l, err := iface.ByName("eth0") // syscall.ENODEV on Linux if there is none
 ```
+
+Every interface is listed, including those that are down or have no address (their `Addrs` is empty). Each address is an [`addr.Addr`](../addr): the address with its network's length and, on Linux, its label, flags and the lifetime left. On Linux, `List` asks the kernel twice, however many interfaces there are. On Solaris and illumos a logical interface (`net0:1`) is listed on its own, with its own addresses; `Find` folds them into the physical one.
 
 ## Creating and changing (Linux, root)
 

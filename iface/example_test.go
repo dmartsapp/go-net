@@ -31,10 +31,15 @@ func ExampleList() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	// The ones that are up, and not the loopback.
+	// The ones that are up, and not the loopback, with their addresses:
+	// en0 [192.168.1.5/24 fe80::1c2a:5bff:fe3e:9d01/64].
 	for _, l := range links {
 		if l.Flags&net.FlagUp != 0 && l.Flags&net.FlagLoopback == 0 {
-			fmt.Println(l.Name)
+			var addrs []netip.Prefix
+			for _, a := range l.Addrs {
+				addrs = append(addrs, a.Prefix)
+			}
+			fmt.Println(l.Name, addrs)
 		}
 	}
 }

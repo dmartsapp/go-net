@@ -127,9 +127,9 @@ func SetUpAsRoot(name string, up bool) error { return errChanges }
 // errors.ErrUnsupported.
 func DeleteAsRoot(name string) error { return errChanges }
 
-// List returns every interface, in the system's order, as net.Interfaces sees them:
-// [Link.Kind] is always "" here, since only Linux reports it. It needs no
-// privilege.
+// List returns every interface, in the system's order, as net.Interfaces sees them,
+// with its addresses ([Link.Addrs]): [Link.Kind] is always "" here, since only
+// Linux reports it. It needs no privilege.
 func List() ([]Link, error) {
 	ifcs, err := net.Interfaces()
 	if err != nil {
@@ -139,16 +139,20 @@ func List() ([]Link, error) {
 	for _, i := range ifcs {
 		out = append(out, Link{Index: i.Index, Name: i.Name, Flags: i.Flags, MTU: i.MTU, HardwareAddr: i.HardwareAddr})
 	}
-	return out, nil
+	return withAddrs(out)
 }
 
-// ByName is the interface called name, as net.InterfaceByName finds it
-// ([Link.Kind] is "" here); its error is net.InterfaceByName's for a name
+// ByName is the interface called name, as net.InterfaceByName finds it, with
+// its addresses ([Link.Kind] is "" here); its error is net.InterfaceByName's for a name
 // that is no interface. It needs no privilege.
 func ByName(name string) (Link, error) {
 	i, err := net.InterfaceByName(name)
 	if err != nil {
 		return Link{}, err
 	}
-	return Link{Index: i.Index, Name: i.Name, Flags: i.Flags, MTU: i.MTU, HardwareAddr: i.HardwareAddr}, nil
+	l, err := withAddrs([]Link{{Index: i.Index, Name: i.Name, Flags: i.Flags, MTU: i.MTU, HardwareAddr: i.HardwareAddr}})
+	if err != nil {
+		return Link{}, err
+	}
+	return l[0], nil
 }
