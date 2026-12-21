@@ -1,6 +1,12 @@
 package iface
 
-import "testing"
+import (
+	"os/exec"
+	"strings"
+	"syscall"
+	"testing"
+	"unsafe"
+)
 
 // What SIOCGIFTYPE reported on a Mac (macOS 27, 2026-12-21), and what
 // ifconfig -v there said of each.
@@ -25,5 +31,32 @@ func TestDarwinKind(t *testing.T) {
 		if got := darwinKind(c.ift, c.family, c.subfamily); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// Each interface's SIOCGIFTYPE values beside what ifconfig -v says of it,
+// for adding kinds seen on other Macs (CI's runners) to darwinKind.
+func TestDarwinRawTypes(t *testing.T) {
+	links, err := List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Close(fd) }()
+	for _, l := range links {
+		var r ifreqType
+		copy(r.name[:len(r.name)-1], l.Name)
+		_, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), siocgiftype, uintptr(unsafe.Pointer(&r))) //nolint:gosec // G103: as kinds does
+		out, _ := exec.Command("/sbin/ifconfig", "-v", l.Name).Output()
+		said := ""
+		for _, line := range strings.Split(string(out), "\n") {
+			if s := strings.TrimSpace(line); strings.HasPrefix(s, "type:") {
+				said = s
+			}
+		}
+		t.Logf("%-10s ift=%-3d family=%-2d subfamily=%-2d errno=%d kind=%q ifconfig %q", l.Name, r.ift, r.family, r.subfamily, e, l.Kind, said)
 	}
 }
