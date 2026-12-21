@@ -238,6 +238,11 @@ func TestReplyString(t *testing.T) {
 // blocked on a full events channel, so the socket's receive buffer overflowed
 // and Linux loopback lost a third of 2000 requests.
 func TestFloodLosesNothing(t *testing.T) {
+	if runtime.GOOS == "freebsd" {
+		// FreeBSD limits the echo replies it sends (net.inet.icmp.icmplim, 200 a
+		// second; its log says "Limiting ICMPv6 echo reply output"), even to itself.
+		t.Skip("FreeBSD limits ICMP echo replies to a few hundred a second, even on loopback")
+	}
 	slow := func(Reply) { time.Sleep(20 * time.Microsecond) } // a caller printing each line
 	for _, addr := range []netip.Addr{loopback4, loopback6} {
 		if addr.Is6() && runtime.GOOS == "darwin" {
