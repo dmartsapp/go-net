@@ -282,6 +282,7 @@ func (c *Checker) do(ctx context.Context, client *http.Client, u *url.URL, seq i
 	resp, err := client.Do(req)
 	defer func() {
 		res.Took = clock.Since(start)
+		st.waitWritten(tctx, writeWait)
 		res.BytesSent, res.BytesReceived = st.totals()
 		res.Hops = st.hopTimes()
 		res.RedirectNotFollowed = st.notFollowed()
@@ -392,7 +393,7 @@ func (c *Checker) transport() *http.Transport {
 			if err != nil {
 				return nil, err
 			}
-			return &countConn{Conn: conn}, nil
+			return newCountConn(conn), nil
 		},
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			raw, err := c.dial(ctx, network, addr)
@@ -419,7 +420,7 @@ func (c *Checker) transport() *http.Transport {
 				_ = raw.Close()
 				return nil, err
 			}
-			return &countConn{Conn: conn}, nil
+			return newCountConn(conn), nil
 		},
 		MaxIdleConnsPerHost: 8,
 		IdleConnTimeout:     90 * time.Second,
@@ -497,10 +498,21 @@ func (c *Checker) dial(ctx context.Context, network, addr string) (net.Conn, err
 	return nil, firstErr
 }
 
-// countConn counts the bytes that cross a connection, in each direction.
+// afterWrite, when a test sets it, runs between a write and its count: the gap
+// go-net#17 was about.
+var afterWrite atomic.Pointer[func()]
+
+// countConn counts the bytes that cross a connection, in each direction, and
+// the writes running on it; wrote wakes waitWritten when one ends.
 type countConn struct {
 	net.Conn
 	read, written atomic.Int64
+	writing       atomic.Int32
+	wrote         chan struct{}
+}
+
+func newCountConn(conn net.Conn) *countConn {
+	return &countConn{Conn: conn, wrote: make(chan struct{}, 1)}
 }
 
 func (c *countConn) Read(p []byte) (int, error) {
@@ -510,8 +522,17 @@ func (c *countConn) Read(p []byte) (int, error) {
 }
 
 func (c *countConn) Write(p []byte) (int, error) {
+	c.writing.Add(1)
 	n, err := c.Conn.Write(p)
+	if f := afterWrite.Load(); f != nil {
+		(*f)()
+	}
 	c.written.Add(int64(n))
+	c.writing.Add(-1)
+	select {
+	case c.wrote <- struct{}{}:
+	default:
+	}
 	return n, err
 }
 

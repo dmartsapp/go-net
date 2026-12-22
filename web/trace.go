@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"math"
@@ -164,6 +165,37 @@ func (a *attempt) end(status int) {
 		}
 		if status != 0 {
 			a.hops[n-1].status = status
+		}
+	}
+}
+
+// writeWait is the longest waitWritten waits: a write still running then is
+// one the server stopped reading (it answered before taking the whole body).
+const writeWait = time.Second
+
+// waitWritten waits until no write is running on the connections the request
+// used, for at most max or until ctx ends. net/http can return the response
+// while its write goroutine, past the system call, has yet to count what it
+// wrote (go-net#17): totals would then miss it. The server answers only once
+// the request's bytes reach it, so by then the write is counted or running.
+func (a *attempt) waitWritten(ctx context.Context, max time.Duration) {
+	a.mu.Lock()
+	conns := make([]*countConn, 0, len(a.spans))
+	for _, s := range a.spans {
+		conns = append(conns, s.conn)
+	}
+	a.mu.Unlock()
+	timer := time.NewTimer(max)
+	defer timer.Stop()
+	for _, c := range conns {
+		for c.writing.Load() > 0 {
+			select {
+			case <-c.wrote:
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				return
+			}
 		}
 	}
 }

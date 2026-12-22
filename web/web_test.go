@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -371,5 +372,77 @@ func TestTransportNeverUsesAProxy(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
 	if tr := new(Checker).transport(); tr.Proxy != nil {
 		t.Error("the transport has a Proxy function: HTTP_PROXY would be honoured")
+	}
+}
+
+// answerFirst is a server that sends its response as soon as the request's
+// first bytes arrive, then reads the rest of the request's header and reports
+// how many bytes it read - unless hold is set: then it reads nothing more.
+func answerFirst(t *testing.T, hold bool) (addr string, got <-chan int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := make(chan int, 1)
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done); _ = ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		buf := make([]byte, 4096)
+		n, _ := conn.Read(buf)
+		read := buf[:n:n]
+		_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+		if hold {
+			<-done
+			return
+		}
+		for !strings.Contains(string(read), "\r\n\r\n") {
+			n, err := conn.Read(buf)
+			read = append(read, buf[:n]...)
+			if err != nil {
+				break
+			}
+		}
+		ch <- len(read)
+	}()
+	return ln.Addr().String(), ch
+}
+
+// go-net#17: the response can come back before the write goroutine counts the
+// request. A pause between the write and its count makes that certain.
+func TestBytesSentCountsARequestAnsweredBeforeItsCount(t *testing.T) {
+	pause := func() { time.Sleep(100 * time.Millisecond) }
+	afterWrite.Store(&pause)
+	defer afterWrite.Store(nil)
+	addr, got := answerFirst(t, false)
+	r := (&Checker{}).Check(context.Background(), mustURL(t, "http://"+addr+"/"))
+	if r.Err != nil || r.Status != 200 {
+		t.Fatalf("%+v", r)
+	}
+	if n := <-got; r.BytesSent != int64(n) {
+		t.Errorf("BytesSent = %d, the server read %d", r.BytesSent, n)
+	}
+}
+
+// A request the server answers without reading leaves net/http writing it: the
+// result waits writeWait at most, with what was written by then.
+func TestAnUnreadUploadDoesNotHoldTheResult(t *testing.T) {
+	addr, _ := answerFirst(t, true)
+	body := make([]byte, 64<<20)
+	start := time.Now()
+	r := (&Checker{Method: "POST", Body: body}).Check(context.Background(), mustURL(t, "http://"+addr+"/"))
+	if took := time.Since(start); took > writeWait+3*time.Second {
+		t.Errorf("took %v", took)
+	}
+	if r.Err != nil || r.Status != 200 {
+		t.Fatalf("%+v", r)
+	}
+	if r.BytesSent <= 0 || r.BytesSent >= int64(len(body)) {
+		t.Errorf("BytesSent = %d of a %d-byte body the server never read", r.BytesSent, len(body))
 	}
 }
